@@ -1,0 +1,21 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    # Change this to the runner label of your org if the job stays queued and never starts.
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and demo
+        run: make all
+      - name: Upload output
+        if: always()
+        # If your GitHub server rejects v3, try v4.
+        uses: actions/upload-artifact@v3
+        with:
+          name: output
+          path: output/
