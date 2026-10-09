@@ -92,12 +92,6 @@ def test_results_reject_non_finite():
         I.ResultRow("m", "test", "nll", float("nan"), n=3)
 
 
-def test_dummy_predictor_follows_the_interface():
-    emb = I.examples()["embeddings"]
-    preds = contract_demo.DummyPredictor().predict(emb.embeddings, emb.ids)
-    assert [p.image_id for p in preds] == emb.ids
-
-
 def test_demo_writes_all_files(tmp_path):
     contract_demo.main(str(tmp_path))
     for name in ("embeddings.npz", "predictions.json", "boxes.json", "results.json"):

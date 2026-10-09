@@ -1,7 +1,7 @@
 """Writes one tiny example of every contract file to output/examples/ and reads it back.
 
 Run by `make`. It shows how a component produces and consumes the shared types, and it gives the
-CI job something to upload. DummyPredictor is the smallest possible Predictor.
+DummyPredictor is the smallest possible Predictor.
 """
 
 from __future__ import annotations

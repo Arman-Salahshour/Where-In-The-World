@@ -53,8 +53,6 @@ def _prepare(path: PathLike) -> Path:
 
 
 # 1. Embeddings
-
-
 @dataclass
 class EmbeddingSet:
     """Stored encoder embeddings plus labels.
@@ -122,8 +120,6 @@ class EmbeddingSet:
 
 
 # 2. Prediction (written by every 'predictor')
-
-
 @dataclass
 class Prediction:
     """What a prediction says about an image. At least one of the three fields must be set.
@@ -197,8 +193,6 @@ def load_predictions(path: PathLike) -> list[Prediction]:
 
 
 # 3. Boxes for text and cues
-
-
 def clip_box(xyxy: Sequence[float], width: int, height: int) -> tuple[float, float, float, float]:
     """Clip a detector box to the image so it passes validation."""
     x0, y0, x1, y1 = (float(v) for v in xyxy)
@@ -269,8 +263,6 @@ def load_boxes(path: PathLike) -> list[ImageBoxes]:
 
 
 # 4. Results
-
-
 @dataclass
 class ResultRow:
     """One number. Metric names are free text, the agreed ones are haversine_km_mean,
