@@ -46,7 +46,7 @@ make data
 # -B forces a rebuild with another size                                   
 make -B data N_TRAIN=4000 N_VAL=1000 N_TEST=1000   
 # GPU node recommended, CPU works for the tiny sample
-make embed                                       
+make embeddings
 ```
 
 - `src/data.py` reads only what the sample needs from the Hub: the index of the image zip, the
@@ -66,11 +66,11 @@ from data import load_splits, make_loader
 from encoder import load_geo_encoder
 
 emb = I.EmbeddingSet.load(C.EMBEDDINGS_PATH)
-train = emb.select("train")                           # ids, embeddings, lat, lon, country
-meta = load_splits().set_index("id").loc[train.ids]   # extra labels: sequence, drive_side, ...
+train = emb.select("train")  # ids, embeddings, lat, lon, country
+meta = load_splits().set_index("id").loc[train.ids]  # extra labels: sequence, drive_side, ...
 
-loader = make_loader(load_splits(), "test")           # (images (B, 3, 224, 224) in [0, 1], ids)
-encoder = load_geo_encoder()                          # frozen; CLIP normalization is inside
+loader = make_loader(load_splits(), "test")  # (images (B, 3, 224, 224) in [0, 1], ids)
+encoder = load_geo_encoder()  # frozen; CLIP normalization is inside
 ```
 
 Images are never normalized outside `GeoEncoder`, so attribution works on plain pixels:

@@ -13,7 +13,7 @@ from PIL import Image
 import constants as C
 import data
 import interfaces as I
-from encoder import GeoEncoder, to_embedding_set
+from encoder import GeoEncoder, embed_sample, save_embeddings, to_embedding_set
 
 
 def _fake_osv5m(root, n_train=60, n_test=30):
@@ -28,13 +28,13 @@ def _fake_osv5m(root, n_train=60, n_test=30):
                 "longitude": rng.uniform(-170, 170, n),
                 "country": rng.choice(["NO", "FR", "JP"], n),
                 # 3 images per sequence
-                "sequence": [f"s{i // 3}" for i in range(n)],  
+                "sequence": [f"s{i // 3}" for i in range(n)],
             }
         ).to_csv(root / f"{split}.csv", index=False)
         (root / "images" / split).mkdir(parents=True)
         with zipfile.ZipFile(root / "images" / split / "00.zip", "w") as zf:
             # a few rows without an image, like a real shard
-            for i in ids[: n - 5]:  
+            for i in ids[: n - 5]:
                 buf = io.BytesIO()
                 Image.fromarray(rng.integers(0, 255, (40, 60, 3), dtype=np.uint8)).save(buf, "JPEG")
                 zf.writestr(f"00/{i}.jpg", buf.getvalue())
@@ -127,3 +127,27 @@ def test_embeddings_follow_the_contract(tmp_path):
     assert back.country == ["NO", "", "JP"]  # unknown country -> ""
     assert back.select("val").ids == ["b"]
     assert np.allclose(back.select("test").embeddings, 2.0)
+
+
+def test_data_lands_in_input_and_embeddings_in_output():
+    assert C.SPLITS_PATH.is_relative_to(C.INPUT_DIR)
+    assert C.EMBEDDINGS_PATH.is_relative_to(C.OUTPUT_DIR)
+    assert C.EMBEDDINGS_PATH.suffix == ".npz"
+
+
+def test_sample_to_embedding_set_end_to_end(osv5m, tmp_path):
+    """make data -> make embeddings, with a stand-in encoder: a valid EmbeddingSet on disk."""
+    splits = data.build_sample(n_train=8, n_val=2, n_test=4, seed=0, shards=("00",))
+    emb, info = embed_sample(GeoEncoder(_MeanPool()), splits, batch_size=4, num_workers=0)
+    path = tmp_path / "embeddings" / "geoclip.npz"
+    save_embeddings(emb, info, path)
+
+    back = I.EmbeddingSet.load(path)
+    assert sorted(back.ids) == sorted(splits.id)
+    for s in I.SPLITS:
+        assert set(back.select(s).ids) == set(splits[splits.split == s].id)
+    meta = splits.set_index("id").loc[back.ids]
+    assert np.allclose(back.lat, meta.latitude) and np.allclose(back.lon, meta.longitude)
+    assert back.country == meta.country.tolist()
+    assert path.with_suffix(".json").exists()
+    assert all(sec > 0 for sec in info["seconds_per_image"].values())

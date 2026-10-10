@@ -19,6 +19,7 @@ from torchvision.transforms import InterpolationMode, v2
 from tqdm import tqdm
 
 import constants as C
+import interfaces as I
 from utils import n_cpus
 
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # plain HTTP downloads: Xet needs extra temp space
@@ -114,7 +115,7 @@ def check_splits(splits, n_test):
 def extract_samples(splits, members):
     """Write the sampled images to SAMPLE_DIR/<split>/<id>.jpg, reading only those zip members."""
     shutil.rmtree(C.SAMPLE_DIR, ignore_errors=True)  # start clean: the folder matches the splits
-    for s in C.SPLITS:
+    for s in I.SPLITS:
         os.makedirs(C.SAMPLE_DIR / s, exist_ok=True)
 
     new_paths = []

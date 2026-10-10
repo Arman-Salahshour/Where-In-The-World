@@ -18,7 +18,6 @@ FIGURES_DIR = OUTPUT_DIR / "figures"
 # Hugging Face dataset
 HF_REPO_ID = "osv5m/osv5m"
 HF_ROOT = f"datasets/{HF_REPO_ID}"  # path prefix for HfFileSystem
-SPLITS = ("train", "val", "test")
 
 # Sample size. `make` uses this tiny default; a shard holds ~50k images.
 N_TRAIN = 100

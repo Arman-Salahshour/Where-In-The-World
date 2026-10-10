@@ -20,9 +20,9 @@ SPLITS_FILE := input/osv5m/images/sample/splits.parquet
 EMBEDDINGS  := output/embeddings/geoclip.npz
 
 .DEFAULT_GOAL := all
-.PHONY: all lint format test run data embed docker clean
+.PHONY: all lint format test run data embeddings docker clean
 
-all: lint test data embed run
+all: lint test data embeddings run
 
 $(STAMP): pyproject.toml
 	$(PY) -m venv --system-site-packages $(VENV)
@@ -40,14 +40,15 @@ format: $(STAMP)
 test: $(STAMP)
 	$(PYTHON) -m pytest -q
 
-# Data sample from the Hub (only the needed bytes), then frozen GeoCLIP embeddings.
+# make data:       seeded sample from the Hub into input/ (only the needed bytes)
+# make embeddings: frozen GeoCLIP embeddings of that sample into output/ (interfaces.EmbeddingSet)
 # File targets: each runs only if its output is missing or older than its input.
 data: $(SPLITS_FILE)
 $(SPLITS_FILE): | $(STAMP)
 	$(PYTHON) src/make_sample.py --n-train $(N_TRAIN) --n-val $(N_VAL) --n-test $(N_TEST) \
 		--seed $(SEED) --shards $(SHARDS)
 
-embed: $(EMBEDDINGS)
+embeddings: $(EMBEDDINGS)
 $(EMBEDDINGS): $(SPLITS_FILE) | $(STAMP)
 	$(PYTHON) src/embed.py --batch-size $(BATCH_SIZE)
 

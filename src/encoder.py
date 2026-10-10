@@ -95,9 +95,12 @@ def to_embedding_set(outs, splits):
     )
 
 
-def embed_sample(encoder, splits, batch_size=C.BATCH_SIZE):
+def embed_sample(encoder, splits, batch_size=C.BATCH_SIZE, num_workers=None):
     """Embed all splits. Returns (EmbeddingSet, run info with the runtime per split)."""
-    outs = {s: geo_encoding(encoder, make_loader(splits, s, batch_size)) for s in C.SPLITS}
+    outs = {
+        s: geo_encoding(encoder, make_loader(splits, s, batch_size, num_workers=num_workers))
+        for s in I.SPLITS
+    }
     info = {
         "encoder": "GeoCLIP image_encoder (frozen), raw output, not L2-normalized",
         "preprocessing": "resize 224 bicubic, center crop 224, CLIP mean/std",
