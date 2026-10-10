@@ -1,5 +1,7 @@
-"""OSV-5M: build a seeded train/val/test sample and serve it to PyTorch.
+"""
+OSV-5M
 
+build a seeded train/val/test sample and serve it to PyTorch.
 Only what the sample needs is read from the Hub: the index of each image zip, the sampled
 images, and the CSV rows of the shards in use. Zips or CSVs already in input/osv5m/ are read
 locally instead.
@@ -25,7 +27,7 @@ from utils import n_cpus
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # plain HTTP downloads: Xet needs extra temp space
 from huggingface_hub import HfFileSystem, hf_hub_download  # noqa: E402
 
-# ---------- Reading from the Hub (or local copies) ----------
+# Reading from the Hub (or local copies)
 
 
 def read_metadata(path, **kwargs):
@@ -85,7 +87,7 @@ def metadata_rows(split, ids, shards):
     return df
 
 
-# ---------- Sample and split ----------
+# Sample and split
 
 
 def make_split(train_df, test_df, train_ids, test_ids, n_train, n_val, n_test, seed=C.SEED):
@@ -165,8 +167,7 @@ def load_splits():
     return splits
 
 
-# ---------- PyTorch ----------
-
+# PyTorch
 # Geometry only: 224x224 RGB in [0, 1]. CLIP normalization happens inside GeoEncoder,
 # so saliency, deletion/insertion and plotting all work in plain pixel space.
 image_transforms = v2.Compose(
