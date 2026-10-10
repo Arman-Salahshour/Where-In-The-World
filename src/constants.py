@@ -1,0 +1,32 @@
+"""Project constants: plain values only, no side effects."""
+
+import os
+from pathlib import Path
+
+SEED = 42
+
+# Paths. Data lives in input/ (override with the INPUT_DIR env var), generated files in output/.
+ROOT = Path(__file__).resolve().parents[1]
+INPUT_DIR = Path(os.environ.get("INPUT_DIR", ROOT / "input"))
+OUTPUT_DIR = ROOT / "output"
+OSV5M = INPUT_DIR / "osv5m"
+SAMPLE_DIR = OSV5M / "images" / "sample"
+SPLITS_PATH = SAMPLE_DIR / "splits.parquet"
+EMBEDDINGS_PATH = OUTPUT_DIR / "embeddings" / "geoclip.npz"
+FIGURES_DIR = OUTPUT_DIR / "figures"
+
+# Hugging Face dataset
+HF_REPO_ID = "osv5m/osv5m"
+HF_ROOT = f"datasets/{HF_REPO_ID}"  # path prefix for HfFileSystem
+SPLITS = ("train", "val", "test")
+
+# Sample size. `make` uses this tiny default; a shard holds ~50k images.
+N_TRAIN = 100
+N_VAL = 25
+N_TEST = 25
+SHARDS = ("00",)
+
+# CLIP normalization: applied inside GeoEncoder, never in the image transforms
+CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
+CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
+BATCH_SIZE = 64
