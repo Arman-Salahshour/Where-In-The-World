@@ -9,10 +9,20 @@ VENV    := .venv
 PYTHON  := $(VENV)/bin/python
 STAMP   := $(VENV)/.installed
 
-.DEFAULT_GOAL := all
-.PHONY: all lint format test run docker clean
+# Sample size: tiny by default. Rebuild with another size: make -B data N_TRAIN=4000 N_VAL=1000 N_TEST=1000
+N_TRAIN ?= 100
+N_VAL   ?= 25
+N_TEST  ?= 25
+SEED    ?= 42
+SHARDS  ?= 00
+BATCH_SIZE ?= 64
+SPLITS_FILE := input/osv5m/images/sample/splits.parquet
+EMBEDDINGS  := output/embeddings/geoclip.npz
 
-all: lint test run
+.DEFAULT_GOAL := all
+.PHONY: all lint format test run data embed docker clean
+
+all: lint test data embed run
 
 $(STAMP): pyproject.toml
 	$(PY) -m venv --system-site-packages $(VENV)
@@ -29,6 +39,17 @@ format: $(STAMP)
 
 test: $(STAMP)
 	$(PYTHON) -m pytest -q
+
+# Data sample from the Hub (only the needed bytes), then frozen GeoCLIP embeddings.
+# File targets: each runs only if its output is missing or older than its input.
+data: $(SPLITS_FILE)
+$(SPLITS_FILE): | $(STAMP)
+	$(PYTHON) src/make_sample.py --n-train $(N_TRAIN) --n-val $(N_VAL) --n-test $(N_TEST) \
+		--seed $(SEED) --shards $(SHARDS)
+
+embed: $(EMBEDDINGS)
+$(EMBEDDINGS): $(SPLITS_FILE) | $(STAMP)
+	$(PYTHON) src/embed.py --batch-size $(BATCH_SIZE)
 
 run: $(STAMP)
 	mkdir -p output
