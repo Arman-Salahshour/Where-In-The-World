@@ -5,8 +5,18 @@ description = "Where in the World? Probabilistic and explainable visual geolocat
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
-    # Myb added by later issues: torch, timm, pillow, easyocr, matplotlib, huggingface_hub
     # (torch is preinstalled in the pytorch/pytorch image used by `make docker`)
+    "torch",
+    "torchvision",
+    "geoclip",
+    "huggingface_hub",
+    "pandas",
+    "pyarrow",
+    "scikit-learn",
+    "pillow",
+    "matplotlib",
+    "tqdm",
+    # Myb added by later issues: timm, easyocr
 ]
 
 [project.optional-dependencies]
@@ -18,7 +28,17 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-py-modules = ["interfaces", "contract_demo"]
+py-modules = [
+    "interfaces",
+    "contract_demo",
+    "constants",
+    "utils",
+    "data",
+    "encoder",
+    "plotting",
+    "make_sample",
+    "embed",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
