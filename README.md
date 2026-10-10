@@ -66,11 +66,14 @@ from data import load_splits, make_loader
 from encoder import load_geo_encoder
 
 emb = I.EmbeddingSet.load(C.EMBEDDINGS_PATH)
-train = emb.select("train")  # ids, embeddings, lat, lon, country
-meta = load_splits().set_index("id").loc[train.ids]  # extra labels: sequence, drive_side, ...
-
-loader = make_loader(load_splits(), "test")  # (images (B, 3, 224, 224) in [0, 1], ids)
-encoder = load_geo_encoder()  # frozen; CLIP normalization is inside
+# ids, embeddings, lat, lon, country
+train = emb.select("train")
+# extra labels: sequence, drive_side, ...
+meta = load_splits().set_index("id").loc[train.ids] 
+# (images (B, 3, 224, 224) in [0, 1], ids)
+loader = make_loader(load_splits(), "test")
+# frozen; CLIP normalization is inside
+encoder = load_geo_encoder()  
 ```
 
 Images are never normalized outside `GeoEncoder`, so attribution works on plain pixels:
