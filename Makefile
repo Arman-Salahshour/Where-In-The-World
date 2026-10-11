@@ -40,7 +40,7 @@ format: $(STAMP)
 test: $(STAMP)
 	$(PYTHON) -m pytest -q
 
-# make data:       seeded sample from the Hub into input/ (only the needed bytes)
+# make data: seeded sample from the Hub into input/ (only the needed bytes)
 # make embeddings: frozen GeoCLIP embeddings of that sample into output/ (interfaces.EmbeddingSet)
 # File targets: each runs only if its output is missing or older than its input.
 data: $(SPLITS_FILE)
