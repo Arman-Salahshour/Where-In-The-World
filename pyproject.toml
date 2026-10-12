@@ -38,6 +38,9 @@ py-modules = [
     "plotting",
     "make_sample",
     "embed",
+    "baselines",
+    "evaluation",
+    "run_baselines",
 ]
 
 [tool.pytest.ini_options]

@@ -20,7 +20,7 @@ SPLITS_FILE := input/osv5m/images/sample/splits.parquet
 EMBEDDINGS  := output/embeddings/geoclip.npz
 
 .DEFAULT_GOAL := all
-.PHONY: all lint format test run data embeddings docker clean
+.PHONY: all lint format test run data embeddings baselines baselines-dummy docker clean
 
 all: lint test data embeddings run
 
@@ -63,3 +63,10 @@ docker:
 clean:
 	rm -rf $(VENV) .pytest_cache .ruff_cache *.egg-info src/*.egg-info
 	find output -mindepth 1 ! -name .gitkeep -delete
+
+# W1: CPU baselines; use already-generated A1 embeddings or synthetic fallback.
+baselines:
+	$(PY) src/run_baselines.py
+
+baselines-dummy:
+	$(PY) src/run_baselines.py --dummy
