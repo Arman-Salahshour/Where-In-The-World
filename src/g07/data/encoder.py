@@ -10,10 +10,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image
 
-import constants as C
-import interfaces as I
-from data import load_image, make_loader
-from utils import get_device
+import g07.constants as C
+import g07.interfaces as I
+from g07.data.osv5m import load_image, make_loader
+from g07.utils import get_device
 
 
 class GeoEncoder(nn.Module):

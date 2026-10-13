@@ -6,7 +6,7 @@ from pathlib import Path
 SEED = 42
 
 # Paths. Data lives in input/ (override with the INPUT_DIR env var), generated files in output/.
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 INPUT_DIR = Path(os.environ.get("INPUT_DIR", ROOT / "input"))
 OUTPUT_DIR = ROOT / "output"
 OSV5M = INPUT_DIR / "osv5m"

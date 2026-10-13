@@ -20,9 +20,9 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision.transforms import InterpolationMode, v2
 from tqdm import tqdm
 
-import constants as C
-import interfaces as I
-from utils import n_cpus
+import g07.constants as C
+import g07.interfaces as I
+from g07.utils import n_cpus
 
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # plain HTTP downloads: Xet needs extra temp space
 from huggingface_hub import HfFileSystem, hf_hub_download  # noqa: E402

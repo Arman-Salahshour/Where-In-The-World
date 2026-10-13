@@ -3,13 +3,13 @@
 import numpy as np
 import pytest
 
-from evaluation import (
+from g07.evaluation import (
     country_accuracy,
     evaluate_predictions,
     haversine_km,
     negative_log_likelihood,
 )
-from interfaces import EmbeddingSet, Prediction
+from g07.interfaces import EmbeddingSet, Prediction
 
 
 def test_haversine_known_equator_distance():

@@ -1,8 +1,8 @@
 import numpy as np
 
-import interfaces as I  # noqa: E741
-import placeholder_a
-import sphere
+import g07.interfaces as I  # noqa: E741
+import g07.models.placeholder_a as placeholder_a
+import g07.sphere as sphere
 
 # In this file LLM was used to design the tests.
 

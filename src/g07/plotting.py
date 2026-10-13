@@ -5,7 +5,7 @@ from cycler import cycler
 from matplotlib import pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 
-import constants as C
+import g07.constants as C
 
 # Categorical colors in a fixed order (colorblind-checked on adjacent pairs).
 # In scatter plots use at most 3 of them, plus OTHER for the rest.

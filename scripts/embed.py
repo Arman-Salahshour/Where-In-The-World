@@ -5,9 +5,9 @@ python src/embed.py --batch-size 64
 
 import argparse
 
-import constants as C
-from data import load_splits
-from encoder import check_preprocessing, embed_sample, load_geo_encoder, save_embeddings
+import g07.constants as C
+from g07.data.encoder import check_preprocessing, embed_sample, load_geo_encoder, save_embeddings
+from g07.data.osv5m import load_splits
 
 
 def main():

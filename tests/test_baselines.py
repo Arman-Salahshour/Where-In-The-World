@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from baselines import MLP, CoordinatePredictor, CountryPredictor
-from interfaces import Prediction
+from g07.interfaces import Prediction
+from g07.models.baselines import MLP, CoordinatePredictor, CountryPredictor
 
 
 def test_predictors_follow_j1_contract():

@@ -13,10 +13,10 @@ from torch import nn
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from baselines import MLP, CoordinatePredictor, CountryPredictor
-from constants import EMBEDDINGS_PATH
-from evaluation import evaluate_predictions
-from interfaces import EmbeddingSet, save_predictions, write_results
+from g07.constants import EMBEDDINGS_PATH
+from g07.evaluation import evaluate_predictions
+from g07.interfaces import EmbeddingSet, save_predictions, write_results
+from g07.models.baselines import MLP, CoordinatePredictor, CountryPredictor
 
 
 def dummy_embeddings(seed: int = 42) -> EmbeddingSet:

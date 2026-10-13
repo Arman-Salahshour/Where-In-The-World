@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-import contract_demo
-import interfaces as I
+import g07.contract_demo as contract_demo
+import g07.interfaces as I
 
 # In this file LLM was used to design the tests.
 

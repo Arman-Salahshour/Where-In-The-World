@@ -5,8 +5,8 @@ python src/make_sample.py --n-train 4000 --n-val 1000 --n-test 1000 --seed 42 --
 
 import argparse
 
-import constants as C
-from data import build_sample
+import g07.constants as C
+from g07.data.osv5m import build_sample
 
 
 def main():

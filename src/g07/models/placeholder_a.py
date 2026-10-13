@@ -15,8 +15,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
-import interfaces as I
-import sphere
+import g07.interfaces as I
+import g07.sphere as sphere
 
 
 class KnnPlaceholder:

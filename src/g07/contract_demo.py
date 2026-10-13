@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-import interfaces as I
+import g07.interfaces as I
 
 
 class DummyPredictor:

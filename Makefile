@@ -45,16 +45,16 @@ test: $(STAMP)
 # File targets: each runs only if its output is missing or older than its input.
 data: $(SPLITS_FILE)
 $(SPLITS_FILE): | $(STAMP)
-	$(PYTHON) src/make_sample.py --n-train $(N_TRAIN) --n-val $(N_VAL) --n-test $(N_TEST) \
+	$(PYTHON) scripts/make_sample.py --n-train $(N_TRAIN) --n-val $(N_VAL) --n-test $(N_TEST) \
 		--seed $(SEED) --shards $(SHARDS)
 
 embeddings: $(EMBEDDINGS)
 $(EMBEDDINGS): $(SPLITS_FILE) | $(STAMP)
-	$(PYTHON) src/embed.py --batch-size $(BATCH_SIZE)
+	$(PYTHON) scripts/embed.py --batch-size $(BATCH_SIZE)
 
 run: $(STAMP)
 	mkdir -p output
-	$(PYTHON) src/contract_demo.py
+	$(PYTHON) -m g07.contract_demo
 
 # Docker usage
 docker:
@@ -66,7 +66,7 @@ clean:
 
 # W1: CPU baselines; use already-generated A1 embeddings or synthetic fallback.
 baselines:
-	$(PY) src/run_baselines.py
+	$(PY) scripts/run_baselines.py
 
 baselines-dummy:
 	$(PY) src/run_baselines.py --dummy

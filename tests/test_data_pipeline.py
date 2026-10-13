@@ -10,10 +10,10 @@ import torch
 import torch.nn as nn
 from PIL import Image
 
-import constants as C
-import data
-import interfaces as I
-from encoder import GeoEncoder, embed_sample, save_embeddings, to_embedding_set
+import g07.constants as C
+import g07.interfaces as I
+from g07.data import osv5m as data
+from g07.data.encoder import GeoEncoder, embed_sample, save_embeddings, to_embedding_set
 
 
 def _fake_osv5m(root, n_train=60, n_test=30):
