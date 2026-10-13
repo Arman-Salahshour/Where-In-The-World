@@ -1,8 +1,9 @@
 """Placeholder for component A: a nearest neighbour predictor on stored embeddings.
 
-It lets the evaluation, the map and the test run end to end before real models (vMF mixture, flow matching) exist.
-The k nearest training image vote: their locations are the samples, thei mean direction
-is the point and their countries give the probabilities.
+It lets the evaluation, the map and the test run end to end before real models
+(vMF mixture, flow matching) exist.
+The k nearest training image vote: their locations are the samples,
+thei mean direction is the point and their countries give the probabilities.
 
 Replace is with A by returning the same Prediction objects.
 """
@@ -17,6 +18,7 @@ import numpy as np
 import interfaces as I
 import sphere
 
+
 class KnnPlaceholder:
     name = "A_placeholder"
 
@@ -27,7 +29,6 @@ class KnnPlaceholder:
         self.emb = self._normalise(train.embeddings)
         self.latlon = np.stack([train.lat, train.lon], axis=1).astype(np.float64)
         self.country = list(train.country)
-
 
     @staticmethod
     def _normalise(x: np.ndarray) -> np.ndarray:
