@@ -18,7 +18,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-py-modules = ["interfaces", "contract_demo"]
+py-modules = ["interfaces", "contract_demo", "sphere", "placeholder_a"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
