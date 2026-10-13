@@ -31,6 +31,8 @@ package-dir = {"" = "src"}
 py-modules = [
     "interfaces",
     "contract_demo",
+    "sphere",
+    "placeholder_a",
     "constants",
     "utils",
     "data",

@@ -30,10 +30,7 @@ def haversine_km(true_coords: np.ndarray, predicted_coords: np.ndarray) -> np.nd
     lat2, lon2 = np.deg2rad(predicted).T
     delta_lat = lat2 - lat1
     delta_lon = lon2 - lon1
-    hav = (
-        np.sin(delta_lat / 2) ** 2
-        + np.cos(lat1) * np.cos(lat2) * np.sin(delta_lon / 2) ** 2
-    )
+    hav = np.sin(delta_lat / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(delta_lon / 2) ** 2
     return 6371.0088 * 2 * np.arcsin(np.sqrt(np.clip(hav, 0, 1)))
 
 
@@ -76,8 +73,7 @@ def evaluate_predictions(
     if known_country:
         actual, predicted = zip(*known_country, strict=True)
         rows.append(
-            ResultRow(model, split, "country_acc", country_accuracy(actual, predicted),
-                      len(actual))
+            ResultRow(model, split, "country_acc", country_accuracy(actual, predicted), len(actual))
         )
 
     valid_points = [
@@ -92,10 +88,14 @@ def evaluate_predictions(
         true_coords = np.array([[lat, lon] for lat, lon, _ in valid_points])
         pred_coords = np.array([point for _, _, point in valid_points])
         distances = haversine_km(true_coords, pred_coords)
-        rows.extend([
-            ResultRow(model, split, "haversine_km_mean", float(np.mean(distances)),
-                      len(distances)),
-            ResultRow(model, split, "haversine_km_median", float(np.median(distances)),
-                      len(distances)),
-        ])
+        rows.extend(
+            [
+                ResultRow(
+                    model, split, "haversine_km_mean", float(np.mean(distances)), len(distances)
+                ),
+                ResultRow(
+                    model, split, "haversine_km_median", float(np.median(distances)), len(distances)
+                ),
+            ]
+        )
     return rows, distances

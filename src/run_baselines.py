@@ -13,7 +13,7 @@ from torch import nn
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from baselines import CoordinatePredictor, CountryPredictor, MLP
+from baselines import MLP, CoordinatePredictor, CountryPredictor
 from constants import EMBEDDINGS_PATH
 from evaluation import evaluate_predictions
 from interfaces import EmbeddingSet, save_predictions, write_results
@@ -38,8 +38,14 @@ def dummy_embeddings(seed: int = 42) -> EmbeddingSet:
     )
 
 
-def train_model(model: MLP, inputs: np.ndarray, targets: torch.Tensor,
-                epochs: int, learning_rate: float, classification: bool) -> MLP:
+def train_model(
+    model: MLP,
+    inputs: np.ndarray,
+    targets: torch.Tensor,
+    epochs: int,
+    learning_rate: float,
+    classification: bool,
+) -> MLP:
     """Fit a small full-batch neural network on CPU."""
     model.train()
     features = torch.as_tensor(inputs, dtype=torch.float32)
@@ -86,11 +92,21 @@ def main() -> None:
             [countries.index(train.country[i]) for i in country_indices], dtype=torch.long
         )
         country_model = train_model(
-            MLP(input_dim, len(countries)), train.embeddings[country_indices],
-            labels, args.epochs, 0.005, True
+            MLP(input_dim, len(countries)),
+            train.embeddings[country_indices],
+            labels,
+            args.epochs,
+            0.005,
+            True,
         )
-        torch.save({"state_dict": country_model.state_dict(), "input_dim": input_dim,
-                    "countries": countries}, out / "country_mlp.pt")
+        torch.save(
+            {
+                "state_dict": country_model.state_dict(),
+                "input_dim": input_dim,
+                "countries": countries,
+            },
+            out / "country_mlp.pt",
+        )
 
     coord_indices = np.flatnonzero(np.isfinite(train.lat) & np.isfinite(train.lon))
     coordinate_model = None
@@ -100,11 +116,16 @@ def main() -> None:
             raise ValueError("training coordinates are outside geographic bounds")
         scaled = torch.tensor(coordinates / [90.0, 180.0], dtype=torch.float32)
         coordinate_model = train_model(
-            MLP(input_dim, 2), train.embeddings[coord_indices], scaled,
-            args.epochs, 0.005, False
+            MLP(input_dim, 2), train.embeddings[coord_indices], scaled, args.epochs, 0.005, False
         )
-        torch.save({"state_dict": coordinate_model.state_dict(), "input_dim": input_dim,
-                    "coordinate_scale": [90.0, 180.0]}, out / "coordinate_mlp.pt")
+        torch.save(
+            {
+                "state_dict": coordinate_model.state_dict(),
+                "input_dim": input_dim,
+                "coordinate_scale": [90.0, 180.0],
+            },
+            out / "coordinate_mlp.pt",
+        )
 
     if country_model is None and coordinate_model is None:
         raise ValueError("no labeled training examples")
@@ -128,11 +149,17 @@ def main() -> None:
             if len(distances):
                 errors[split] = distances
 
-    run_info = {"seed": args.seed, "epochs": args.epochs,
-                "data": "synthetic_dummy" if args.dummy else str(args.embeddings),
-                "synthetic": args.dummy, "device": "cpu", "n_train": len(train),
-                "n_val": len(data.select("val")), "n_test": len(data.select("test")),
-                "nll": "TODO: undefined density; omitted rather than fabricated"}
+    run_info = {
+        "seed": args.seed,
+        "epochs": args.epochs,
+        "data": "synthetic_dummy" if args.dummy else str(args.embeddings),
+        "synthetic": args.dummy,
+        "device": "cpu",
+        "n_train": len(train),
+        "n_val": len(data.select("val")),
+        "n_test": len(data.select("test")),
+        "nll": "TODO: undefined density; omitted rather than fabricated",
+    }
     write_results(rows, out / "results.json", run_info=run_info)
     with (out / "results.csv").open("w", newline="") as handle:
         writer = csv.writer(handle)
@@ -147,8 +174,14 @@ def main() -> None:
             ax.hist(values, bins=min(15, max(1, len(values))), alpha=0.6, label=split)
         ax.legend()
     else:
-        ax.text(0.5, 0.5, "No held-out coordinate labels", ha="center", va="center",
-                transform=ax.transAxes)
+        ax.text(
+            0.5,
+            0.5,
+            "No held-out coordinate labels",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+        )
     ax.set_xlabel("Haversine error (km)")
     ax.set_ylabel("Images")
     ax.set_title("Coordinate MLP errors" + (" (SYNTHETIC DATA)" if args.dummy else ""))

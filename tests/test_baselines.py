@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from baselines import CoordinatePredictor, CountryPredictor, MLP
+from baselines import MLP, CoordinatePredictor, CountryPredictor
 from interfaces import Prediction
 
 
@@ -16,5 +16,7 @@ def test_predictors_follow_j1_contract():
         predictions = predictor.predict(features, ids)
         assert [prediction.image_id for prediction in predictions] == ids
         assert all(isinstance(prediction, Prediction) for prediction in predictions)
-    assert all(prediction.country_probs is not None for prediction in country.predict(features, ids))
+    assert all(
+        prediction.country_probs is not None for prediction in country.predict(features, ids)
+    )
     assert all(prediction.point is not None for prediction in coordinate.predict(features, ids))

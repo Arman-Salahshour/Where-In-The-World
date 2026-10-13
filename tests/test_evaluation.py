@@ -27,8 +27,12 @@ def test_country_accuracy():
 def test_evaluator_uses_ids_not_prediction_order():
     """Predictions are joined to references by image ID, not by row position."""
     dataset = EmbeddingSet(
-        ids=["one", "two"], embeddings=np.zeros((2, 3)),
-        lat=[0, 0], lon=[0, 1], country=["NO", "FR"], split=["test", "test"]
+        ids=["one", "two"],
+        embeddings=np.zeros((2, 3)),
+        lat=[0, 0],
+        lon=[0, 1],
+        country=["NO", "FR"],
+        split=["test", "test"],
     )
     predictions = [
         Prediction("two", country_probs={"FR": 1}, point=(0, 1)),
@@ -36,10 +40,11 @@ def test_evaluator_uses_ids_not_prediction_order():
     ]
     rows, distances = evaluate_predictions(dataset, predictions, "test_model", "test")
     assert {row.metric for row in rows} == {
-        "country_acc", "haversine_km_mean", "haversine_km_median"
+        "country_acc",
+        "haversine_km_mean",
+        "haversine_km_median",
     }
-    assert all(row.value == pytest.approx(0 if row.metric != "country_acc" else 1)
-               for row in rows)
+    assert all(row.value == pytest.approx(0 if row.metric != "country_acc" else 1) for row in rows)
     np.testing.assert_allclose(distances, 0)
 
 
