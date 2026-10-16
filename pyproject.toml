@@ -16,6 +16,8 @@ dependencies = [
     "pillow",
     "matplotlib",
     "tqdm",
+    # Grounding DINO (cue boxes, B) needs transformers >= 4.40; geoclip also uses it
+    "transformers>=4.40",
     # Myb added by later issues: timm
 ] 
 
