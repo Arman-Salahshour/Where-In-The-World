@@ -11,6 +11,7 @@ make lint     # ruff check and format check
 make format   # auto-fix with ruff
 make docker   # the same inside the pytorch/pytorch image
 make clean    # remove .venv and everything generated in output/
+make explain  # B: saliency, deletion/insertion curves and DINO cue boxes (needs data and baselines)
 ```
 
 No prompts, no manual setup. `input/` and `output/` are filled by `make` and are not committed.
@@ -31,7 +32,7 @@ No prompts, no manual setup. `input/` and `output/` are filled by `make` and are
 ## Components
 
 - A: probabilistic location prediction (flow matching on the sphere)
-- B: explainability of predictions
+- B: explainability of predictions (`src/g07/explain.py`, `src/g07/cues.py`, notebook 04)
 - C: robustness to textual cues
 
 All three read the same stored embeddings and write the same result format, see `src/interfaces.py`.
