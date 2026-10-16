@@ -16,11 +16,12 @@ dependencies = [
     "pillow",
     "matplotlib",
     "tqdm",
-    # Myb added by later issues: timm, easyocr
-]
+    # Myb added by later issues: timm
+] 
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "ruff>=0.6"]
+ocr = ["easyocr>=1.7"]
 
 [build-system]
 requires = ["setuptools>=68"]
