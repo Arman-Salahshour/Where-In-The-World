@@ -37,9 +37,7 @@ def detect_text(image, reader, image_id, min_confidence=0.3):
         if x0 >= x1 or y0 >= y1:
             continue
 
-        boxes.append(
-            Box(xyxy=(x0, y0, x1, y1), label="text", score=confidence, source="easyocr")
-        )
+        boxes.append(Box(xyxy=(x0, y0, x1, y1), label="text", score=confidence, source="easyocr"))
 
     return ImageBoxes(image_id=str(image_id), width=width, height=height, boxes=boxes)
 

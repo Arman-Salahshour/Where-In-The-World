@@ -18,13 +18,15 @@ SHARDS  ?= 00
 BATCH_SIZE ?= 64
 SPLITS_FILE := input/osv5m/images/sample/splits.parquet
 EMBEDDINGS  := output/embeddings/geoclip.npz
+HEAD        := output/baselines/country_mlp.pt
 
 .DEFAULT_GOAL := all
-.PHONY: all lint format test run data embeddings baselines baselines-dummy docker clean
+.PHONY: all lint format test run data embeddings baselines baselines-dummy explain docker clean
 
-all: lint test data embeddings run
+all: lint test data embeddings baselines run
 
 $(STAMP): pyproject.toml
+	@$(PY) -c 'import sys; sys.exit(sys.version_info < (3, 10) and "Python >= 3.10 needed, e.g. make PY=python3.11")'
 	$(PY) -m venv --system-site-packages $(VENV)
 	$(PYTHON) -m pip install --quiet -e ".[dev]"
 	touch $(STAMP)
@@ -52,9 +54,12 @@ embeddings: $(EMBEDDINGS)
 $(EMBEDDINGS): $(SPLITS_FILE) | $(STAMP)
 	$(PYTHON) scripts/embed.py --batch-size $(BATCH_SIZE)
 
-run: $(STAMP)
+# make run: contract demo, then the results table (A placeholder + W1 baselines) and one
+# test image as a world map with a heatmap (output/results/, output/figures/world_map_<id>.png)
+run: $(HEAD) | $(STAMP)
 	mkdir -p output
 	$(PYTHON) -m g07.contract_demo
+	$(PYTHON) scripts/run_results.py
 
 # Docker usage
 docker:
@@ -64,9 +69,19 @@ clean:
 	rm -rf $(VENV) .pytest_cache .ruff_cache *.egg-info src/*.egg-info
 	find output -mindepth 1 ! -name .gitkeep -delete
 
-# W1: CPU baselines; use already-generated A1 embeddings or synthetic fallback.
-baselines:
-	$(PY) scripts/run_baselines.py
+# W1: CPU baselines on the stored A1 embeddings (or synthetic data with baselines-dummy).
+# BASELINE_ARGS: mini-batches + early stopping (E2 in notebooks/04_explain.ipynb).
+# File target: retrains only when the embeddings change; make -B baselines forces it.
+BASELINE_ARGS ?= --batch-size 256 --epochs 100 --early-stopping --patience 10
+baselines: $(HEAD)
+$(HEAD): $(EMBEDDINGS) | $(STAMP)
+	$(PYTHON) scripts/run_baselines.py $(BASELINE_ARGS)
 
-baselines-dummy:
-	$(PY) src/run_baselines.py --dummy
+baselines-dummy: | $(STAMP)
+	$(PYTHON) scripts/run_baselines.py --dummy
+
+# B1: saliency heatmaps, deletion/insertion curves and DINO cue boxes for N_EXPLAIN images.
+# Builds data, embeddings and the head first if needed; GPU recommended. Output: output/explain/
+N_EXPLAIN ?= 5
+explain: $(HEAD) | $(STAMP)
+	$(PYTHON) scripts/run_explain.py --n-images $(N_EXPLAIN)
