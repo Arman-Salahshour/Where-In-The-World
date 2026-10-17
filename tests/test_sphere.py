@@ -123,6 +123,7 @@ def test_log_length_is_the_haversine_distance():
         km = np.linalg.norm(sphere.log_map(a, b)) * sphere.EARTH_RADIUS_KM
         assert np.isclose(km, sphere.haversine_km(a, b), atol=1e-6)
 
+
 def test_geodesic_endpoints_and_midpoint():
     for a, b in PAIRS:
         d = sphere.haversine_km(a, b)

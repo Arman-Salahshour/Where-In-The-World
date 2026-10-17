@@ -23,12 +23,13 @@ class KnnPlaceholder:
     name = "A_placeholder"
 
     def __init__(self, train: I.EmbeddingSet, k: int = 20):
-        if len(train) == 0:
-            raise ValueError("need at least one training embedding")
-        self.k = min(k, len(train))
-        self.emb = self._normalise(train.embeddings)
-        self.latlon = np.stack([train.lat, train.lon], axis=1).astype(np.float64)
-        self.country = list(train.country)
+        ok = np.isfinite(train.lat) & np.isfinite(train.lon)
+        if not ok.any():
+            raise ValueError("need at least one training embedding with coordinates")
+        self.k = min(k, int(ok.sum()))
+        self.emb = self._normalise(train.embeddings[ok])
+        self.latlon = np.stack([train.lat[ok], train.lon[ok]], axis=1).astype(np.float64)
+        self.country = [c for c, keep in zip(train.country, ok, strict=True) if keep]
 
     @staticmethod
     def _normalise(x: np.ndarray) -> np.ndarray:

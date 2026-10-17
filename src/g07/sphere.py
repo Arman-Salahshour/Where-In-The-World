@@ -136,38 +136,41 @@ def _perpendicular(mu: np.ndarray) -> np.ndarray:
     e = np.cross(mu, helper)
     return e / np.linalg.norm(e, axis=-1, keepdims=True)
 
+
 def log_map(mu_latlon: np.ndarray, x_latlon: np.ndarray) -> np.ndarray:
     """Tangent vector at mu that points to x. (..., 3), length = angle in radians.
-    
+
     Walking this vector from mu along the sphere (exp) ends exactly at x.
-    The length is the great circle distance on the unit sphere, 
+    The length is the great circle distance on the unit sphere,
     so multiply by EARTH_RADIUS_KM for km.
     """
     mu = latlon_to_xyz(mu_latlon)
     x = latlon_to_xyz(x_latlon)
     mu, x = np.broadcast_arrays(mu, x)
-    cos = np.sum(mu * x, axis = -1, keepdims=True)
+    cos = np.sum(mu * x, axis=-1, keepdims=True)
     sin = np.linalg.norm(np.cross(mu, x), axis=-1, keepdims=True)
     theta = np.arctan2(sin, cos)
-    tiny = sin < 1e-12  # x is mu 
+    tiny = sin < 1e-12  # x is mu
     direction = np.where(tiny, _perpendicular(mu), (x - cos * mu) / np.where(tiny, 1.0, sin))
     return theta * direction
+
 
 def exp_map(mu_latlon: np.ndarray, v: np.ndarray) -> np.ndarray:
     """Walkt along the sphere from mu in the tangent direction v.
     Returns (..., 2) degrees.
-    
+
     v is a (..., 3) vector orthogonal to mu, its length is the angle to walk in radians.
     Inverse of log_map."""
     mu = latlon_to_xyz(mu_latlon)
     v = np.asarray(v, dtype=np.float64)
     theta = np.linalg.norm(v, axis=-1, keepdims=True)
     # np.sinc(t/ pi) = sin(t) / t, whichs stays finite at t = 0
-    return xyz_to_latlon(np.cos(theta) * mu + np.sinc(theta/np.pi) * v)
+    return xyz_to_latlon(np.cos(theta) * mu + np.sinc(theta / np.pi) * v)
+
 
 def geodesic(a_latlon: np.ndarray, b_latlon: np.ndarray, t: np.ndarray | float) -> np.ndarray:
     """Point at fraction t of the shortest path from a to b: t=0 is a, t=1 is b. (..., 2) degrees.
-    
+
     t may be an array, then it broadcasts against the points (add trailing axis for a path).
     """
     t = np.asarray(t, dtype=np.float64)[..., None]
