@@ -23,6 +23,7 @@ from g07.constants import EMBEDDINGS_PATH
 from g07.evaluation import evaluate_predictions
 from g07.interfaces import EmbeddingSet, save_predictions, write_results
 from g07.models.baselines import MLP, CoordinatePredictor, CountryPredictor
+from g07.models.placeholder_a import KnnPlaceholder
 from g07.sphere import haversine_km
 
 COORD_SCALE = np.array([90.0, 180.0])
@@ -303,6 +304,7 @@ def main() -> None:
         for predictor in (
             CountryPredictor(country_model, countries) if country_model is not None else None,
             CoordinatePredictor(coordinate_model) if coordinate_model is not None else None,
+            KnnPlaceholder(train),
         ):
             if predictor is None:
                 continue
@@ -310,7 +312,7 @@ def main() -> None:
             save_predictions(predictions, out / f"{predictor.name}_{split}_predictions.json")
             scored, distances = evaluate_predictions(subset, predictions, predictor.name, split)
             rows.extend(scored)
-            if len(distances):
+            if len(distances) and predictor.name == "coordinate_mlp":
                 errors[split] = distances
 
     run_info = {

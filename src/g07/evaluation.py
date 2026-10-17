@@ -5,6 +5,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from g07.interfaces import EmbeddingSet, Prediction, ResultRow
+from g07 import sphere
 
 
 def haversine_km(true_coords: np.ndarray, predicted_coords: np.ndarray) -> np.ndarray:
@@ -26,13 +27,7 @@ def haversine_km(true_coords: np.ndarray, predicted_coords: np.ndarray) -> np.nd
     if np.any(np.abs(actual[:, 1]) > 180) or np.any(np.abs(predicted[:, 1]) > 180):
         raise ValueError("longitudes must be within [-180, 180]")
 
-    lat1, lon1 = np.deg2rad(actual).T
-    lat2, lon2 = np.deg2rad(predicted).T
-    delta_lat = lat2 - lat1
-    delta_lon = lon2 - lon1
-    hav = np.sin(delta_lat / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(delta_lon / 2) ** 2
-    return 6371.0088 * 2 * np.arcsin(np.sqrt(np.clip(hav, 0, 1)))
-
+    return sphere.haversine_km(actual, predicted)
 
 def country_accuracy(true_countries: Sequence[str], predictions: Sequence[str]) -> float:
     """
