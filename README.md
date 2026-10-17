@@ -79,3 +79,89 @@ encoder = load_geo_encoder()
 
 Images are never normalized outside `GeoEncoder`, so attribution works on plain pixels:
 `x.requires_grad_(True)`, then `encoder(x)` and backprop to `x`.
+
+## Explainability
+
+Here, we try to answer three things for a prediction: where in the image the model looks (saliency
+heatmap), whether we can trust that heatmap (deletion/insertion curves vs. a random ordering),
+and what is actually in the image (signs, poles, vegetation... boxes from Grounding DINO).
+
+The model we explain is the frozen GeoCLIP encoder + the head of the countries predictor; So first we need the head
+through using (`make baselines`). Everything is in two files:
+
+- `src/g07/explain.py`: the model wrapper, saliency, deletion/insertion, plots, `run_pipeline`
+- `src/g07/cues.py`: Grounding DINO cue boxes, saved in the J1 box format
+
+`notebooks/04_explain.ipynb` builds the same thing step by step, with the reasoning behind each
+step. Read that if you want to know why something is done the way it is.
+
+### Running it
+
+```bash
+# 5 seeded test images, GPU recommended
+make explain
+# more images               
+make explain N_EXPLAIN=50
+# other options: --help  
+python scripts/run_explain.py --method grad_x_input --no-dino  
+```
+
+It builds data, embeddings, and the head first if they are missing. The first run downloads
+Grounding DINO (~700 MB), so set `HF_HOME` somewhere with space on your work space.
+
+Output in `output/explain/`:
+
+- `figures/<id>.png`: heatmap + deletion and insertion curves for each image
+- `figures/<id>_cues.png`: the DINO boxes on the original image
+- `auc.csv`: one row per image, AUCs for the heatmap and for the random ordering
+- `results.json`: mean AUCs as J1 result rows, `boxes.json`: the cue boxes (J1)
+
+How to read the AUCs: deletion should be **lower** than random, insertion **higher**. If not,
+the heatmap is not telling us much about the model.
+
+### Using it from Python
+
+```python
+from g07.data.osv5m import load_splits, make_loader
+from g07.explain import deletion_insertion, load_classifier, random_baseline, saliency
+
+model = load_classifier()  # frozen GeoCLIP + country head, eval mode
+# small batches, the backward pass through ViT-L needs a lot of memory
+images, ids = next(iter(make_loader(load_splits(), "test", batch_size=8)))
+
+# heatmaps (8, 224, 224) with raw values, targets = predicted class per image
+heatmaps, targets = saliency(model, images, method="grad")
+
+res = deletion_insertion(model, images[0], heatmaps[0], targets[0])
+rand = random_baseline(model, images[0], targets[0])
+print(res["auc_del"], rand["auc_del"], res["auc_ins"], rand["auc_ins"])
+```
+
+Cue boxes for one image:
+
+```python
+from PIL import Image
+
+import g07.constants as C
+from g07.cues import detect_cues, load_dino
+
+processor, dino = load_dino()
+meta = load_splits().set_index("id")
+img = Image.open(C.OSV5M / meta.loc[ids[0], "image_path"]).convert("RGB")
+boxes = detect_cues(img, ids[0], processor, dino)  # J1 ImageBoxes
+```
+
+### Things to know
+
+- `saliency` takes the gradient of the **logit**, not the probability. By default it explains
+  the predicted class; pass `targets=` to ask about another country.
+- Heatmaps come back raw. Only `plot_gradients` normalizes them (99th percentile).
+- Deletion/insertion removes whole 14×14 patches (the ViT tokens), 8 per step. Removed patches
+  become black, insertion starts from a blurred copy of the image.
+- DINO runs on the **original** image, not the 224 crop, so boxes are in original pixels like
+  the OCR boxes from C. To use them on the heatmap you have to map them to the crop first.
+- A detection is only kept if DINO's phrase contains a whole prompt phrase. "road marking"
+  often comes back as just "road" (and boxes the whole road), so those are dropped. Prompt
+  and label mapping are at the top of `cues.py` if you want to change them.
+- `tests/test_explain.py` runs the whole pipeline on 5 images with a fake model, so you can
+  change things without a GPU and still check that nothing broke.
