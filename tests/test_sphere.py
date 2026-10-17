@@ -9,6 +9,13 @@ import g07.sphere as sphere
 OSLO = (59.9, 10.7)
 PARIS = (48.9, 2.3)
 
+PAIRS = [
+    (OSLO, PARIS),
+    ((90.0, 0.0), OSLO),
+    ((-90.0, 0.0), (90.0, 0.0)),
+    ((0.0, 179.0), (0.0, -179.0)),
+]
+
 
 def test_xyz_round_trip():
     pts = np.array([[59.9, 10.7], [-33.9, 151.2], [0.0, -180.0], [89.0, 20.0]])
@@ -102,3 +109,26 @@ def test_placeholder_predicts_the_right_cluster():
     assert preds[0].country_probs == {"NO": 1.0}
     assert preds[1].country_probs == {"JP": 1.0}
     assert preds[0].samples.shape == (10, 2)
+
+
+def test_exp_and_log_are_inverses():
+    for a, b in PAIRS:
+        v = sphere.log_map(a, b)
+        assert sphere.haversine_km(sphere.exp_map(a, v), b) < 1e-6
+        assert np.allclose(sphere.log_map(a, sphere.exp_map(a, v)), v, atol=1e-9)
+
+
+def test_log_length_is_the_haversine_distance():
+    for a, b in PAIRS:
+        km = np.linalg.norm(sphere.log_map(a, b)) * sphere.EARTH_RADIUS_KM
+        assert np.isclose(km, sphere.haversine_km(a, b), atol=1e-6)
+
+def test_geodesic_endpoints_and_midpoint():
+    for a, b in PAIRS:
+        d = sphere.haversine_km(a, b)
+        mid = sphere.geodesic(a, b, 0.5)
+        assert sphere.haversine_km(sphere.geodesic(a, b, 0.0), a) < 1e-6
+        assert sphere.haversine_km(sphere.geodesic(a, b, 1.0), b) < 1e-6
+        assert np.isclose(sphere.haversine_km(a, mid), d / 2, atol=1e-6)
+        assert np.isclose(sphere.haversine_km(mid, b), d / 2, atol=1e-6)
+    assert sphere.haversine_km(sphere.geodesic((0, 179), (0, -179), 0.5), (0, 180)) < 1e-6

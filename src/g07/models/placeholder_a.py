@@ -3,9 +3,9 @@
 It lets the evaluation, the map and the test run end to end before real models
 (vMF mixture, flow matching) exist.
 The k nearest training image vote: their locations are the samples,
-thei mean direction is the point and their countries give the probabilities.
+their mean direction is the point and their countries give the probabilities.
 
-Replace is with A by returning the same Prediction objects.
+Replace it with A by returning the same Prediction objects.
 """
 
 from __future__ import annotations
