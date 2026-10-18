@@ -46,3 +46,29 @@ def test_locate_runs_end_to_end(tmp_path):
 def test_locate_rejects_a_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError):
         locate.locate(tmp_path / "nope.jpg", tmp_path / "map.html")
+
+
+def test_knn_from_stored_embeddings_gives_a_map(tmp_path):
+    rng = np.random.default_rng(0)
+    emb = I.EmbeddingSet(
+        ids=[f"i{n}" for n in range(30)],
+        embeddings=rng.normal(size=(30, 8)),
+        lat=np.full(30, 59.9),
+        lon=np.full(30, 10.7),
+        country=["NO"] * 30,
+        split=["train"] * 30,
+    )
+    emb.save(tmp_path / "e.npz")
+    image = tmp_path / "photo.jpg"
+    image.write_bytes(b"x")
+    predictor = locate.knn_from_stored(tmp_path / "e.npz", k=5)
+    pred = locate.locate(image, tmp_path / "map.html", predictor=predictor)
+    assert pred.country_probs == {"NO": 1.0}
+    assert abs(pred.point[0] - 59.9) < 0.1
+
+
+def test_main_dummy_writes_the_map(tmp_path):
+    image = tmp_path / "photo.jpg"
+    image.write_bytes(b"x")
+    locate.main([str(image), str(tmp_path / "m.html"), "--dummy", "--truth", "59.4,10.4"])
+    assert "true location" in (tmp_path / "m.html").read_text()

@@ -13,8 +13,8 @@ Useage: python -m g07.locate path/to/image.jpg [output.hmtl]
 
 from __future__ import annotations
 
+import argparse
 import hashlib
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -24,6 +24,7 @@ from g07 import constants as C
 from g07 import interfaces as I
 from g07 import worldmap
 from g07.contract_demo import DummyPredictor
+from g07.data import encoder
 
 Embedder = Callable[[Path], np.ndarray]
 
@@ -37,6 +38,25 @@ class HashEmbedder:
     def __call__(self, image_path: Path) -> np.ndarray:
         seed = int.from_bytes(hashlib.sha256(Path(image_path).read_bytes()).digest()[:8], "little")
         return np.random.default_rng(seed).normal(size=self.dim).astype(np.float32)
+
+
+class GeoClipEmbedder:
+    """The frozen GeoCLIP embedder, same preprocessing as for the stored embeddings."""
+
+    def __init__(self, encoder=None):
+        from g07.data.encoder import load_geo_encoder
+
+        self.encoder = encoder or load_geo_encoder()
+
+    def __call__(self, image_path: Path) -> np.ndarray:
+        return encoder.embed_image(self.encoder, image_path)
+
+
+def knn_from_stored(path: str | Path = C.EMBEDDINGS_PATH, k: int = 20) -> I.Predictor:
+    """The kNN placeholder, trained on the training images of the stored embeddings."""
+    from g07.models.placeholder_a import KnnPlaceholder
+
+    return KnnPlaceholder(I.EmbeddingSet.load(path).select("train"), k=k)
 
 
 def locate(
@@ -59,13 +79,20 @@ def locate(
     return pred
 
 
-def main(image: str, out_html: str | Path = C.OUTPUT_DIR / "map.html") -> None:
-    pred = locate(image, out_html)
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Image in, world map out.")
+    parser.add_argument("image")
+    parser.add_argument("out_html", nargs="?", default=str(C.OUTPUT_DIR / "map.html"))
+    parser.add_argument("--truth", help="true location as LAT,LON, adds a green marker")
+    parser.add_argument("--dummy", action="store_true", help="fake embedder and predictor")
+    args = parser.parse_args(argv)
+
+    truth = tuple(float(v) for v in args.truth.split(",")) if args.truth else None
+    embed, predictor = (None, None) if args.dummy else (GeoClipEmbedder(), knn_from_stored())
+    pred = locate(args.image, args.out_html, embed, predictor, truth)
     lat, lon = worldmap.best_guess(pred)
-    print(f"best guess {lat:.2f}, {lon:.2f}, map written to {out_html}")
+    print(f"best guess {lat:.2f}, {lon:.2f}, map written to {args.out_html}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.exit("usage: python -m g07.locacte image [output.html] ")
-    main(*sys.argv[1:3])
+    main()

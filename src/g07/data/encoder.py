@@ -45,8 +45,15 @@ def check_preprocessing(encoder, path):
     image = Image.open(path).convert("RGB")
     with torch.inference_mode():
         ref = encoder.image_encoder(encoder.image_encoder.preprocess_image(image).to(device))
-        mine = encoder(load_image(path).unsqueeze(0).to(device))
+        mine = torch.from_numpy(embed_image(encoder, path)).unsqueeze(0).to(device)
     return F.cosine_similarity(ref, mine).item()
+
+
+def embed_image(encoder, path):
+    """One image file (512,) numpy embedding , sampe preprocessing as the stored sample."""
+    device = next(encoder.parameters()).device
+    with torch.inference_mode():
+        return encoder(load_image(path).unsqueeze(0).to(device))[0].cpu().numpy()
 
 
 def geo_encoding(model, loader):
