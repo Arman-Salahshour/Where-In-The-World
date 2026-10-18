@@ -81,7 +81,7 @@ def save_map(
     return path
 
 
-def demo_predicion(seed: int = 0) -> I.Prediction:
+def demo_prediction(seed: int = 0) -> I.Prediction:
     """A two mode predicion (mostly Norway, partly Japan) -> shows more than one blob"""
     rng = np.random.default_rng(seed)
     mus = np.array([[59.9, 10.7], [35.7, 139.7]])
@@ -95,7 +95,7 @@ def demo_predicion(seed: int = 0) -> I.Prediction:
 
 def main(out_path: str | Path = C.OUTPUT_DIR / "examples" / "map.html") -> None:
     path = save_map(
-        demo_predicion(), out_path, truth=(59.4, 10.4), title="demo prediction, not a real model"
+        demo_prediction(), out_path, truth=(59.4, 10.4), title="demo prediction, not a real model"
     )
     print(f"wrote {path}")
 
