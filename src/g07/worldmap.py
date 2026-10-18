@@ -6,7 +6,7 @@ Open it in any browser, the background tiles are loaded from the internet.
 What is drawn
     heat layer      the sampled location, so several modes show up
     greek marker    the true location, if it is known
-    
+
 
 Demo: python -m g07.worldmap [output.html]
 """
@@ -32,8 +32,7 @@ def best_guess(pred: I.Prediction) -> tuple[float, float]:
     if pred.samples is not None:
         lat, lon = sphere.mean_direction(pred.samples)
         return float(lat), float(lon)
-    raise ValueError("a map needs a point or samples, " \
-    "country probabilites alone are not enough")
+    raise ValueError("a map needs a point or samples, country probabilites alone are not enough")
 
 
 def make_map(
@@ -41,10 +40,10 @@ def make_map(
 ) -> folium.Map:
     lat, lon = best_guess(pred)
     m = folium.Map(location=[lat, lon], zoom_start=3, world_copy_jump=True, tiles="OpenStreetMap")
- 
+
     if pred.samples is not None:
         HeatMap(pred.samples.tolist(), radius=18, blur=22, min_opacity=0.35).add_to(m)
- 
+
     popup = f"best guess {lat:.2f}, {lon:.2f}"
 
     if pred.country_probs:
@@ -69,16 +68,18 @@ def make_map(
         )
     return m
 
+
 def save_map(
-        pred: I.Prediction,
-        path: str | Path,
-        truth: tuple[float, float] | None = None,
-        title: str | None = None,
+    pred: I.Prediction,
+    path: str | Path,
+    truth: tuple[float, float] | None = None,
+    title: str | None = None,
 ) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     make_map(pred, truth, title).save(str(path))
     return path
+
 
 def demo_predicion(seed: int = 0) -> I.Prediction:
     """A two mode predicion (mostly Norway, partly Japan) -> shows more than one blob"""
@@ -86,10 +87,11 @@ def demo_predicion(seed: int = 0) -> I.Prediction:
     mus = np.array([[59.9, 10.7], [35.7, 139.7]])
     samples = sphere.sample_vmf_mixture(
         np.array([0.7, 0.3]), mus, np.array([300.0, 300.0]), 300, rng
-        )
+    )
 
     probs = {"NO": 0.55, "SE": 0.15, "JP": 0.3}
     return I.Prediction("demo", probs, (59.9, 10.7), samples)
+
 
 def main(out_path: str | Path = C.OUTPUT_DIR / "examples" / "map.html") -> None:
     path = save_map(
