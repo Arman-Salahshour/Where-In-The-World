@@ -18,6 +18,7 @@ dependencies = [
     "tqdm",
     # Grounding DINO (cue boxes, B) needs transformers >= 4.40; geoclip also uses it
     "transformers>=4.40",
+    "folium>=0.15",
     # Myb added by later issues: timm
 ] 
 
