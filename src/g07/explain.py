@@ -1,6 +1,6 @@
 """Explainability (B): saliency heatmaps and their deletion/insertion evaluation.
 
-Step-by-step version: notebooks/04_explain.ipynb.
+Step-by-step versions: notebooks/04_explain.ipynb (B1), notebooks/05.ipynb (A3 subset).
 
     GeoClassifier, load_classifier     frozen GeoCLIP encoder + shared country head (W1)
     saliency                           input-gradient heatmaps, one value per pixel
@@ -8,6 +8,9 @@ Step-by-step version: notebooks/04_explain.ipynb.
     random_baseline                    the same curves for random patch orderings
     plot_gradients, plot_curves        figures
     run_pipeline                       images -> heatmaps -> curves (-> cue boxes) -> files
+    test_predictions                   head predictions on stored test embeddings
+    select_explain                     fixed, seeded, balanced explainability subset (A3)
+    save_explain_ids, load_explain_ids subset file I/O
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from g07.plotting import BLUES, OTHER, SERIES
 from g07.utils import get_device
 
 HEAD_PATH = C.OUTPUT_DIR / "baselines" / "country_mlp.pt"
+EXPLAIN_IDS_PATH = C.OUTPUT_DIR / "explain" / "explain_ids.csv"
 
 # np.trapz was renamed to np.trapezoid in NumPy 2.0
 _trapezoid = getattr(np, "trapezoid", None) or np.trapz
@@ -336,3 +340,80 @@ def run_pipeline(
             fig.savefig(fig_dir / f"{item.image_id}_cues.png")
 
     return table
+
+
+# 6. Explainability subset (A3)
+
+
+def test_predictions(model, emb_set, countries, device=None):
+    """
+    Input:
+        model: country head, embeddings (N, 512) -> logits (N, C)
+        emb_set: EmbeddingSet restricted to the test split
+        countries: country code per logit index
+    Output:
+        DataFrame with id, country, pred, correct (one row per image)
+    """
+    device = device or get_device()
+    # list -> array, so it can be indexed with an array of class indices
+    countries = np.asarray(countries)
+    model = model.to(device)
+    emb = torch.as_tensor(emb_set.embeddings, device=device, dtype=torch.float32)
+
+    model.eval()
+    with torch.no_grad():
+        logits = model(emb)
+        pred_ids = logits.argmax(dim=1)
+        pred_countries = countries[pred_ids.cpu().numpy()]
+
+    true_countries = np.asarray(emb_set.country)
+    return pd.DataFrame(
+        {
+            "id": emb_set.ids,
+            "country": true_countries,
+            "pred": pred_countries,
+            "correct": pred_countries == true_countries,
+        }
+    )
+
+
+def select_explain(df, countries, n=900, seed=C.SEED):
+    """
+    Input:
+        df: output of test_predictions
+        countries: class list of the head; rows with other countries are dropped
+        n: subset size, half correct and half wrong (the larger group fills a short one)
+        seed: sampling seed
+    Output:
+        DataFrame with up to n rows (same columns as df), sorted by id
+    """
+    # sort first so the sample depends only on the seed, not on row order
+    df = df.sort_values("id").reset_index(drop=True)
+    df = df[df.country.isin(countries)]
+
+    correct, incorrect = df[df.correct], df[~df.correct]
+
+    k_correct = min(n // 2, len(correct))
+    k_incorrect = min(n - k_correct, len(incorrect))
+    k_correct = min(n - k_incorrect, len(correct))
+
+    sub = pd.concat(
+        [
+            correct.sample(k_correct, random_state=seed),
+            incorrect.sample(k_incorrect, random_state=seed),
+        ]
+    )
+
+    sub = sub.sort_values("id").reset_index(drop=True)
+    return sub
+
+
+def save_explain_ids(sub, path=EXPLAIN_IDS_PATH):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sub.to_csv(path, index=False)
+
+
+def load_explain_ids(path=EXPLAIN_IDS_PATH):
+    # ids are numeric strings; without dtype pandas reads them as int64
+    return pd.read_csv(path, dtype={"id": str})
