@@ -1,17 +1,4 @@
-"""Explainability (B): saliency heatmaps and their deletion/insertion evaluation.
 
-Step-by-step versions: notebooks/04_explain.ipynb (B1), notebooks/05.ipynb (A3 subset).
-
-    GeoClassifier, load_classifier     frozen GeoCLIP encoder + shared country head (W1)
-    saliency                           input-gradient heatmaps, one value per pixel
-    deletion_insertion                 faithfulness curves and AUCs for one heatmap
-    random_baseline                    the same curves for random patch orderings
-    plot_gradients, plot_curves        figures
-    run_pipeline                       images -> heatmaps -> curves (-> cue boxes) -> files
-    test_predictions                   head predictions on stored test embeddings
-    select_explain                     fixed, seeded, balanced explainability subset (A3)
-    save_explain_ids, load_explain_ids subset file I/O
-"""
 
 from __future__ import annotations
 
@@ -116,6 +103,38 @@ def saliency(model, images, targets=None, method="grad"):
     return grads.detach().cpu().numpy(), targets.cpu()
 
 
+def get_patches(heatmap, patch=14):
+    """Pixel maps (B, H, W) -> patch maps (B, H/patch, W/patch), mean over each ViT patch."""
+    heatmap = torch.as_tensor(heatmap, dtype=torch.float32)
+    # (B, H, W) -> (B, 1, H, W): explicit channel axis for avg_pool2d
+    scores = nn.functional.avg_pool2d(heatmap[:, None], patch)
+    return scores[:, 0].numpy()
+
+
+def attribute(model, images, targets=None, method="grad"):
+    """
+    Output:
+        maps: patch maps (B, 16, 16) as a NumPy array
+        targets: (B,) class indices that were explained
+    """
+    if method in ("grad", "grad_x_input"):
+        heatmap, targets = saliency(model, images, targets=targets, method=method)
+    else:
+        raise ValueError(f"unknown method {method!r}")
+    return get_patches(heatmap), targets
+
+
+def attribute_loader(model, loader, method="grad"):
+    """attribute over a DataLoader, one batch at a time. Returns maps, images, targets."""
+    images, maps, targets = [], [], []
+    for batch in loader:
+        images.append(batch[0])
+        m, t = attribute(model, batch[0], method=method)
+        maps.append(m)
+        targets.append(t)
+    return np.concatenate(maps), torch.cat(images), torch.cat(targets)
+
+
 # 3. Deletion / insertion
 
 
@@ -126,15 +145,16 @@ def baseline_images(image):
     return black, blurred
 
 
-def patch_ranking(heatmap, patch=14):
-    """Rank of every ViT patch by mean saliency, 0 = most important. Patches row by row."""
-    scores = nn.functional.avg_pool2d(
-        torch.as_tensor(heatmap, dtype=torch.float32)[None, None], kernel_size=patch, stride=patch
-    ).flatten()
-    order = torch.argsort(scores, descending=True)
+def patch_ranking(maps, grid=16):
+    """Rank of every patch of one (16, 16) map, 0 = most important. Patches row by row."""
+    maps = torch.as_tensor(maps, dtype=torch.float32)
+    # pixel maps must go through get_patches first
+    if maps.shape != (grid, grid):
+        raise ValueError(f"expected a patch map ({grid}, {grid}), got {tuple(maps.shape)}")
 
+    order = torch.argsort(maps.flatten(), descending=True)
     rank = torch.empty_like(order)
-    rank[order] = torch.arange(len(order), device=order.device)
+    rank[order] = torch.arange(len(order))
     return rank
 
 
@@ -175,7 +195,7 @@ def deletion_insertion(model, image, heatmap, target, step=8, patch=14):
     """
     Input:
         image: one image (3, H, W) in [0, 1]
-        heatmap: its saliency map (H, W)
+        heatmap: its patch map (16, 16), e.g. from get_patches
         target: the class the heatmap explains
     Output:
         dict with fractions, deletion_probs, insertion_probs, auc_del, auc_ins.
@@ -183,7 +203,7 @@ def deletion_insertion(model, image, heatmap, target, step=8, patch=14):
         insertion adds them first to a blurred image (higher AUC = better).
     """
     black, blurred = baseline_images(image)
-    rank = patch_ranking(heatmap, patch=patch)
+    rank = patch_ranking(heatmap, grid=image.shape[-1] // patch)
     masks, fractions = step_mask(rank, step=step, patch=patch, size=image.shape[-1])
     masks = masks.to(image.device)
 
@@ -203,13 +223,14 @@ def deletion_insertion(model, image, heatmap, target, step=8, patch=14):
     }
 
 
-def random_baseline(model, image, target, n_seeds=3, seed=C.SEED, **kwargs):
+def random_baseline(model, image, target, n_seeds=3, seed=C.SEED, patch=14, **kwargs):
     """deletion_insertion for random patch orderings, averaged over n_seeds."""
     rng = np.random.default_rng(seed)
-    size = image.shape[-1]
+    # random patch maps directly: same orderings as random pixel maps, no pooling needed
+    g = image.shape[-1] // patch
     runs = [
         deletion_insertion(
-            model, image, rng.random((size, size), dtype=np.float32), target, **kwargs
+            model, image, rng.random((g, g), dtype=np.float32), target, patch=patch, **kwargs
         )
         for _ in range(n_seeds)
     ]
@@ -293,10 +314,12 @@ def run_pipeline(
     fig_dir.mkdir(parents=True, exist_ok=True)
 
     heatmaps, targets = saliency(model, images, method=method)
+    # patch maps for the curves, pixel maps for the overlay figure
+    patch_maps = get_patches(heatmaps)
 
     rows = []
     for i, image_id in enumerate(image_ids):
-        result = deletion_insertion(model, images[i], heatmaps[i], targets[i], step=step)
+        result = deletion_insertion(model, images[i], patch_maps[i], targets[i], step=step)
         rand = random_baseline(model, images[i], targets[i], n_seeds=n_random, step=step)
 
         pred = model.countries[int(targets[i])]
