@@ -158,3 +158,30 @@ class VmfPredictor:
                 )
             )
         return preds
+
+
+def fit_from_embeddings(
+    train: I.EmbeddingSet,
+    val: I.EmbeddingSet | None = None,
+    k: int = 5,
+    epochs: int = 100,
+    lr: float = 0.005,
+    batch_size: int = 256,
+    early_stopping: bool = False,
+    patience: int = 0,
+    verbose: bool = False,
+) -> VmfHead:
+    """Train the head on the rows of an EmbeddingSet that have coordinates.
+    With early_stopping the val rows decide which epoch is kept."""
+
+    def labelled(data: I.EmbeddingSet) -> tuple[np.ndarray, np.ndarray]:
+        ok = np.flatnonzero(np.isfinite(data.lat) & np.isfinite(data.lon))
+        return data.embeddings[ok], np.column_stack((data.lat[ok], data.lon[ok]))
+
+    inputs, latlon = labelled(train)
+    val_xy = labelled(val) if early_stopping and val is not None else None
+    if val_xy is not None and len(val_xy[0]) == 0:
+        val_xy = None
+    return fit_vmf_head(
+        inputs, latlon, k, epochs, lr, batch_size, val=val_xy, patience=patience, verbose=verbose
+    )
