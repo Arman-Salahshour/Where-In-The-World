@@ -68,37 +68,64 @@ def apply_blur(image, mask, radius=9):
 
 def random_area_matched_mask(text_mask, seed=42, attempts=100):
     """
-    Create random rectangular masks matching the detected text
-    regions in approximate area and shape.
+    Create random rectangular masks with approximately the
+    same area and shape as detected text regions.
 
-    Attempts to place masks outside the original text regions.
+    Attempts to avoid overlapping the original text regions.
     """
-    from scipy.ndimage import label, find_objects
-
     text_mask = np.asarray(text_mask, dtype=bool)
 
     if text_mask.ndim != 2:
-        raise ValueError("text_mask must be a 2D array")
+        raise ValueError("text_mask must be a 2D boolean array")
     if attempts < 1:
         raise ValueError("attempts must be positive")
 
     height, width = text_mask.shape
-    random_mask = np.zeros_like(text_mask)
+    random_mask = np.zeros_like(text_mask, dtype=bool)
     rng = np.random.default_rng(seed)
 
     if not text_mask.any():
         return random_mask
 
-    labeled, _ = label(text_mask)
+    # Find rectangular regions using connected pixels.
+    visited = np.zeros_like(text_mask)
+    regions = []
 
-    for region in find_objects(labeled):
-        if region is None:
+    for y, x in zip(*np.where(text_mask)):
+        if visited[y, x]:
             continue
 
-        y_slice, x_slice = region
-        box_h = y_slice.stop - y_slice.start
-        box_w = x_slice.stop - x_slice.start
+        stack = [(int(y), int(x))]
+        visited[y, x] = True
+        pixels = []
 
+        while stack:
+            cy, cx = stack.pop()
+            pixels.append((cy, cx))
+
+            for ny, nx in (
+                (cy - 1, cx), (cy + 1, cx),
+                (cy, cx - 1), (cy, cx + 1),
+            ):
+                if (
+                    0 <= ny < height
+                    and 0 <= nx < width
+                    and text_mask[ny, nx]
+                    and not visited[ny, nx]
+                ):
+                    visited[ny, nx] = True
+                    stack.append((ny, nx))
+
+        ys, xs = zip(*pixels)
+        regions.append((
+            max(ys) - min(ys) + 1,
+            max(xs) - min(xs) + 1,
+        ))
+
+    # Place larger rectangles first.
+    regions.sort(key=lambda r: r[0] * r[1], reverse=True)
+
+    for box_h, box_w in regions:
         for _ in range(attempts):
             y = int(rng.integers(0, height - box_h + 1))
             x = int(rng.integers(0, width - box_w + 1))
@@ -115,4 +142,3 @@ def random_area_matched_mask(text_mask, seed=42, attempts=100):
             break
 
     return random_mask
-
