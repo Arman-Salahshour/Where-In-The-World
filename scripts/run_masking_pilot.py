@@ -75,6 +75,7 @@ def main():
     # generated exactly once per image, regardless of model batching.
     rng = np.random.default_rng(args.seed)
     records, prepared = [], []
+    skipped_masks = []
     for row in sample.itertuples(index=False):
         image_id = str(row.id)
         with Image.open(C.OSV5M / row.image_path) as opened:
@@ -89,12 +90,16 @@ def main():
             raise ValueError(f"OCR label and boxes disagree for {image_id}")
         random_mask = random_area_matched_mask(text_mask, rng)
         if random_mask.sum() != text_mask.sum():
-            raise AssertionError("random mask area mismatch")
+            skipped_masks.append(image_id)
+            continue
         variants = [image, apply_blackout(image, text_mask), apply_blackout(image, random_mask)]
         prepared.append((image_id, str(row.country) if pd.notna(row.country) else "",
                          "with_text" if detected else "without_text",
-                         float(text_mask.mean()),
+                         (0.0, float(text_mask.mean()), float(random_mask.mean())),
                          [image_transforms(Image.fromarray(variant)) for variant in variants]))
+
+    if not prepared:
+        raise ValueError("No images could be evaluated with area-matched random masks")
 
     predictions = []
     for offset in range(0, len(prepared), args.batch_size):
@@ -107,7 +112,7 @@ def main():
             probabilities = torch.softmax(classifier(embeddings), dim=1).cpu().numpy()
         predictions.extend(probabilities.reshape(len(batch), 3, len(countries)))
 
-    for (image_id, country, group, area, _), probs in zip(prepared, predictions, strict=True):
+    for (image_id, country, group, mask_areas, _), probs in zip(prepared, predictions, strict=True):
         baseline_class = int(probs[0].argmax())
         for index, condition in enumerate(("original", "text_masked", "random_masked")):
             predicted = int(probs[index].argmax())
@@ -117,7 +122,7 @@ def main():
                 "confidence": float(probs[index, predicted]),
                 "changed": predicted != baseline_class,
                 "original_class_prob_change": float(probs[index, baseline_class] - probs[0, baseline_class]),
-                "mask_fraction": 0.0 if index == 0 else area,
+                "mask_fraction": mask_areas[index],
             })
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -126,10 +131,13 @@ def main():
     summary = metrics(detail)
     summary.to_csv(args.output_dir / "comparison.csv", index=False)
     (args.output_dir / "metrics.json").write_text(summary.to_json(orient="records", indent=2))
+    (args.output_dir / "skipped_masks.json").write_text(json.dumps(skipped_masks, indent=2))
     config = {"w3_dir": str(src), "checkpoint": str(args.checkpoint), "device": args.device,
               "seed": args.seed, "mask_padding": args.mask_padding, "batch_size": args.batch_size,
-              "mask_method": "blackout", "random_method": "lowest-overlap cyclic translation, 64 attempts",
-              "encoder": "GeoCLIP image_encoder", "n_images": len(sample), "n_countries": len(countries)}
+              "mask_method": "blackout", "random_method": "random relocated connected-region bounding rectangles, 100 attempts",
+              "encoder": "GeoCLIP image_encoder", "n_images": len(prepared),
+              "n_images_requested": len(sample), "n_skipped_masks": len(skipped_masks),
+              "n_countries": len(countries)}
     (args.output_dir / "config.json").write_text(json.dumps(config, indent=2))
 
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
