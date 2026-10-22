@@ -9,7 +9,8 @@ from g07.evaluation import (
     haversine_km,
     negative_log_likelihood,
 )
-from g07.interfaces import EmbeddingSet, Prediction
+from g07.interfaces import EmbeddingSet, Prediction, VmfMixture
+from g07.sphere import kappa_from_km
 
 
 def test_haversine_known_equator_distance():
@@ -48,7 +49,24 @@ def test_evaluator_uses_ids_not_prediction_order():
     np.testing.assert_allclose(distances, 0)
 
 
-def test_nll_remains_explicit_stub():
-    """NLL cannot silently report a fictional metric."""
-    with pytest.raises(NotImplementedError):
-        negative_log_likelihood()
+def test_a_nearly_flat_mixture_scores_log_4pi():
+    flat = VmfMixture([1.0], [[10.0, 20.0]], [1e-6])
+    nll = negative_log_likelihood(np.array([[-33.0, 140.0]]), [flat])
+    assert nll[0] == pytest.approx(np.log(4 * np.pi), abs=1e-4)
+
+
+def test_a_sharp_mixture_scores_better_at_its_centre_than_far_away():
+    sharp = VmfMixture([1.0], [[59.9, 10.7]], [kappa_from_km(100.0)])
+    near, far = np.array([[59.9, 10.7]]), np.array([[-30.0, 150.0]])
+    assert negative_log_likelihood(near, [sharp])[0] < np.log(4 * np.pi)
+    assert negative_log_likelihood(far, [sharp])[0] > np.log(4 * np.pi)
+
+
+def test_evaluate_predictions_adds_an_nll_row():
+    emb = EmbeddingSet(
+        ["a", "b"], np.zeros((2, 4)), [59.9, 48.9], [10.7, 2.3], ["NO", "FR"], ["val", "val"]
+    )
+    mix = VmfMixture([1.0], [[55.0, 8.0]], [20.0])
+    preds = [Prediction(i, point=(55.0, 8.0), mixture=mix) for i in ("a", "b")]
+    rows, _ = evaluate_predictions(emb, preds, "m", "val")
+    assert {r.metric for r in rows} == {"haversine_km_mean", "haversine_km_median", "nll"}
