@@ -62,3 +62,57 @@ def apply_blur(image, mask, radius=9):
     result = image.copy()
     result[mask] = blurred[mask]
     return result
+
+
+
+
+def random_area_matched_mask(text_mask, seed=42, attempts=100):
+    """
+    Create random rectangular masks matching the detected text
+    regions in approximate area and shape.
+
+    Attempts to place masks outside the original text regions.
+    """
+    from scipy.ndimage import label, find_objects
+
+    text_mask = np.asarray(text_mask, dtype=bool)
+
+    if text_mask.ndim != 2:
+        raise ValueError("text_mask must be a 2D array")
+    if attempts < 1:
+        raise ValueError("attempts must be positive")
+
+    height, width = text_mask.shape
+    random_mask = np.zeros_like(text_mask)
+    rng = np.random.default_rng(seed)
+
+    if not text_mask.any():
+        return random_mask
+
+    labeled, _ = label(text_mask)
+
+    for region in find_objects(labeled):
+        if region is None:
+            continue
+
+        y_slice, x_slice = region
+        box_h = y_slice.stop - y_slice.start
+        box_w = x_slice.stop - x_slice.start
+
+        for _ in range(attempts):
+            y = int(rng.integers(0, height - box_h + 1))
+            x = int(rng.integers(0, width - box_w + 1))
+
+            area = np.s_[y:y + box_h, x:x + box_w]
+
+            if text_mask[area].any():
+                continue
+
+            if random_mask[area].any():
+                continue
+
+            random_mask[area] = True
+            break
+
+    return random_mask
+
