@@ -96,3 +96,12 @@ def test_demo_writes_all_files(tmp_path):
     contract_demo.main(str(tmp_path))
     for name in ("embeddings.npz", "predictions.json", "boxes.json", "results.json"):
         assert (tmp_path / name).exists()
+
+
+def test_mixture_survives_json_and_invalid_weights_are_rejected():
+    pred = I.Prediction("x", mixture=I.VmfMixture([0.3, 0.7], [[0, 0], [10, 10]], [50.0, 80.0]))
+    back = I.Prediction.from_dict(pred.to_dict())
+    assert np.allclose(back.mixture.weights, [0.3, 0.7])
+    assert np.allclose(back.mixture.mus, [[0, 0], [10, 10]])
+    with pytest.raises(ValueError):
+        I.VmfMixture([0.5, 0.2], [[0, 0], [10, 10]], [50.0, 80.0])

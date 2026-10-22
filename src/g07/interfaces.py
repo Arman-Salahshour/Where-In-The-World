@@ -119,25 +119,66 @@ class EmbeddingSet:
             )
 
 
+@dataclass
+class VmfMixture:
+    """A density on the sphere: a mixture of an Mises-Fisher components.
+
+    weitght (K,) sum to 1, mus (K, 2) are the centres as (lat, lon), kappas (K,) are positive
+    concentrations. The density is per coneshpaed angle (steredian, area of the unit sphere), so it
+    integrates to 1 over the 4 pi steredians of the globe and a uniform denisty
+    has the value 1 / (4 pi)."""
+
+    weights: np.ndarray
+    mus: np.ndarray
+    kappas: np.ndarray
+
+    def __post_init__(self) -> None:
+        self.weights = np.asarray(self.weights, dtype=np.float64)
+        self.mus = np.asarray(self.mus, dtype=np.float64)
+        self.kappas = np.asarray(self.kappas, dtype=np.float64)
+        k = len(self.weights)
+        if k == 0 or self.mus.shape != (k, 2) or self.kappas.shape != (k,):
+            raise ValueError("weights (K,), mus (K, 2) and kappas (K,) must match, with K >= 1")
+        if (self.weights < 0).any() or not np.isclose(self.weights.sum(), 1.0, atol=1e-3):
+            raise ValueError("weights mus be non-negative and sum to 1")
+        if (self.kappas <= 0).any():
+            raise ValueError("kappas must be positive")
+        _check_latlon(self.mus)
+
+    def to_dict(self) -> dict:
+        return {
+            "weights": self.weights.tolist(),
+            "mus": self.mus.tolist(),
+            "kappas": self.kappas.tolist(),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> VmfMixture:
+        return cls(weights=d["weights"], mus=d["mus"], kappas=d["kappas"])
+
+
 # 2. Prediction (written by every 'predictor')
 @dataclass
 class Prediction:
-    """What a prediction says about an image. At least one of the three fields must be set.
+    """What a prediction says about an image. At least one of the four fields must be set.
 
     country_probs   probability per ISO country code, sums to 1
     point           one best guess (lat, lon)
     samples         K sampled locations, shape (K, 2), columns (lat, lon). A density over the globe
                     is represented by its samples.
+    mixture         the denisty itself as a vMF mixture, needed for the NLL metric.
     """
 
     image_id: str
     country_probs: dict[str, float] | None = None
     point: tuple[float, float] | None = None
     samples: np.ndarray | None = None
+    mixture: VmfMixture | None = None
 
     def __post_init__(self) -> None:
-        if self.country_probs is None and self.point is None and self.samples is None:
-            raise ValueError("a Prediction needs country_probs, point or samples")
+        given = (self.country_probs, self.point, self.samples, self.mixture)
+        if all(g is None for g in given):
+            raise ValueError("a Prediction needs country_probs, point, samples or mixture")
         if self.country_probs is not None:
             vals = np.array(list(self.country_probs.values()), dtype=float)
             if len(vals) == 0 or (vals < 0).any() or not np.isclose(vals.sum(), 1.0, atol=1e-3):
@@ -157,6 +198,7 @@ class Prediction:
             "country_probs": self.country_probs,
             "point": list(self.point) if self.point is not None else None,
             "samples": self.samples.tolist() if self.samples is not None else None,
+            "mixture": self.mixture.to_dict() if self.mixture is not None else None,
         }
 
     @classmethod
@@ -168,6 +210,7 @@ class Prediction:
             samples=(
                 np.array(d["samples"], dtype=np.float32) if d.get("samples") is not None else None
             ),
+            mixture=VmfMixture.from_dict(d["mixture"]) if d.get("mixture") is not None else None,
         )
 
 
