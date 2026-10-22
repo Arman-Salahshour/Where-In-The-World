@@ -1,11 +1,4 @@
-"""Build an OCR-balanced OSV-5M subset without changing the shared sample.
-
-Example:
-    python scripts/make_ocr_sample.py --with-text 500 --without-text 500 --shards 00 01 --gpu
-
-The random candidate ordering uses the same pandas random_state/seed approach as
-make_sample.py. OCR is applied to full-resolution images, before GeoCLIP transforms.
-"""
+"""Build an OCR-balanced OSV-5M subset without changing the shared sample."""
 
 import argparse
 import json
