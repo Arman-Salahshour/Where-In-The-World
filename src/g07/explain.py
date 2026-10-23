@@ -1,4 +1,8 @@
+"""Explainability: attribution maps, deletion/insertion faithfulness and the explainability subset.
 
+Step-by-step versions: notebooks/04_explain.ipynb (B1), 05_explain_subset.ipynb (A3),
+06_attribution.ipynb (A4).
+"""
 
 from __future__ import annotations
 
@@ -103,6 +107,36 @@ def saliency(model, images, targets=None, method="grad"):
     return grads.detach().cpu().numpy(), targets.cpu()
 
 
+def smoothgrad(model, images, targets=None, n=16, sigma=0.15, seed=C.SEED):
+    """
+    Input:
+        images: (B, 3, H, W) in [0, 1]
+        targets: class per image; default is the predicted class of the clean image
+        n: number of noisy copies; sigma: noise std in pixel units
+    Output:
+        heatmaps: (B, H, W) mean saliency over the n noisy copies, NumPy
+        targets: (B,) class indices that were explained
+    """
+    device = next(model.parameters()).device
+    images = images.to(device)
+    b, c, h, w = images.shape
+
+    # fix the explained class on the clean images; every noisy copy explains this class
+    if targets is None:
+        with torch.no_grad():
+            targets = model(images).argmax(dim=1)
+
+    # seeded noise on the model's device: same seed -> same maps
+    g = torch.Generator(device=device).manual_seed(seed)
+    smooth_heatmap = np.zeros((b, h, w), dtype=np.float32)
+    for _ in range(n):
+        noise = torch.randn(images.shape, generator=g, device=device) * sigma
+        heat, t = saliency(model, (images + noise).clamp(0, 1), targets=targets)
+        smooth_heatmap += heat / n
+
+    return smooth_heatmap, t
+
+
 def get_patches(heatmap, patch=14):
     """Pixel maps (B, H, W) -> patch maps (B, H/patch, W/patch), mean over each ViT patch."""
     heatmap = torch.as_tensor(heatmap, dtype=torch.float32)
@@ -111,25 +145,30 @@ def get_patches(heatmap, patch=14):
     return scores[:, 0].numpy()
 
 
-def attribute(model, images, targets=None, method="grad"):
+def attribute(model, images, targets=None, method="grad", **kwargs):
     """
+    Input:
+        method: "grad", "grad_x_input" or "smoothgrad"
+        kwargs: method options, e.g. n and sigma for smoothgrad
     Output:
         maps: patch maps (B, 16, 16) as a NumPy array
         targets: (B,) class indices that were explained
     """
     if method in ("grad", "grad_x_input"):
         heatmap, targets = saliency(model, images, targets=targets, method=method)
+    elif method == "smoothgrad":
+        heatmap, targets = smoothgrad(model, images, targets=targets, **kwargs)
     else:
         raise ValueError(f"unknown method {method!r}")
     return get_patches(heatmap), targets
 
 
-def attribute_loader(model, loader, method="grad"):
+def attribute_loader(model, loader, method="grad", **kwargs):
     """attribute over a DataLoader, one batch at a time. Returns maps, images, targets."""
     images, maps, targets = [], [], []
     for batch in loader:
         images.append(batch[0])
-        m, t = attribute(model, batch[0], method=method)
+        m, t = attribute(model, batch[0], method=method, **kwargs)
         maps.append(m)
         targets.append(t)
     return np.concatenate(maps), torch.cat(images), torch.cat(targets)
