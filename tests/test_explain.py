@@ -9,11 +9,14 @@ from torch import nn
 import g07.interfaces as I
 from g07.explain import (
     GeoClassifier,
+    attribute,
     deletion_insertion,
+    get_patches,
     patch_ranking,
     random_baseline,
     run_pipeline,
     saliency,
+    smoothgrad,
     step_mask,
     target_probs,
 )
@@ -52,10 +55,42 @@ def test_saliency_gives_one_nonnegative_map_per_image(images):
         saliency(model, images, method="unknown")
 
 
+def test_smoothgrad_without_noise_equals_saliency(images):
+    model = fake_model()
+    heat, targets = saliency(model, images)
+    smooth, smooth_targets = smoothgrad(model, images, n=1, sigma=0)
+    assert np.allclose(heat, smooth, rtol=1e-4, atol=1e-6 * heat.max())
+    assert torch.equal(targets, smooth_targets)
+
+
+def test_patch_maps_are_patch_means(images):
+    heat, _ = saliency(fake_model(), images)
+    maps = get_patches(heat)
+    assert maps.shape == (5, 16, 16)
+    # patch (row 3, col 5) covers pixel rows 42:56, cols 70:84
+    assert np.isclose(maps[0, 3, 5], heat[0, 42:56, 70:84].mean())
+
+
+@pytest.mark.parametrize("method", ["grad", "grad_x_input", "smoothgrad"])
+def test_attribute_gives_patch_maps(images, method):
+    kwargs = {"n": 2} if method == "smoothgrad" else {}
+    maps, targets = attribute(fake_model(), images, method=method, **kwargs)
+    assert maps.shape == (5, 16, 16) and np.isfinite(maps).all()
+    assert targets.shape == (5,)
+    with pytest.raises(ValueError):
+        attribute(fake_model(), images, method="unknown")
+
+
+def test_patch_ranking_rejects_pixel_maps():
+    with pytest.raises(ValueError):
+        patch_ranking(np.zeros((224, 224), dtype=np.float32))
+
+
 def test_patch_ranking_and_step_masks():
     heatmap = np.zeros((224, 224), dtype=np.float32)
     heatmap[0:14, 14:28] = 1.0
-    rank = patch_ranking(heatmap)
+    # patch_ranking takes patch maps: pool the pixel map first
+    rank = patch_ranking(get_patches(heatmap[None])[0])
     assert rank[1] == 0 and sorted(rank.tolist()) == list(range(256))
 
     masks, fractions = step_mask(rank, step=8)
@@ -70,7 +105,7 @@ def test_curves_start_and_end_at_the_right_images(images):
     model = fake_model()
     heatmaps, targets = saliency(model, images[:1])
     image, target = images[0], targets[0]
-    result = deletion_insertion(model, image, heatmaps[0], target)
+    result = deletion_insertion(model, image, get_patches(heatmaps)[0], target)
 
     original = target_probs(model, image[None], target)[0]
     black = target_probs(model, torch.zeros_like(image)[None], target)[0]

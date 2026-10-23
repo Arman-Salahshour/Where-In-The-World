@@ -1,13 +1,7 @@
-"""Explainability (B): saliency heatmaps and their deletion/insertion evaluation.
+"""Explainability: attribution maps, deletion/insertion faithfulness and the explainability subset.
 
-Step-by-step version: notebooks/04_explain.ipynb.
-
-    GeoClassifier, load_classifier     frozen GeoCLIP encoder + shared country head (W1)
-    saliency                           input-gradient heatmaps, one value per pixel
-    deletion_insertion                 faithfulness curves and AUCs for one heatmap
-    random_baseline                    the same curves for random patch orderings
-    plot_gradients, plot_curves        figures
-    run_pipeline                       images -> heatmaps -> curves (-> cue boxes) -> files
+Step-by-step versions: notebooks/04_explain.ipynb (B1), 05_explain_subset.ipynb (A3),
+06_attribution.ipynb (A4).
 """
 
 from __future__ import annotations
@@ -29,6 +23,7 @@ from g07.plotting import BLUES, OTHER, SERIES
 from g07.utils import get_device
 
 HEAD_PATH = C.OUTPUT_DIR / "baselines" / "country_mlp.pt"
+EXPLAIN_IDS_PATH = C.OUTPUT_DIR / "explain" / "explain_ids.csv"
 
 # np.trapz was renamed to np.trapezoid in NumPy 2.0
 _trapezoid = getattr(np, "trapezoid", None) or np.trapz
@@ -112,6 +107,73 @@ def saliency(model, images, targets=None, method="grad"):
     return grads.detach().cpu().numpy(), targets.cpu()
 
 
+def smoothgrad(model, images, targets=None, n=16, sigma=0.15, seed=C.SEED):
+    """
+    Input:
+        images: (B, 3, H, W) in [0, 1]
+        targets: class per image; default is the predicted class of the clean image
+        n: number of noisy copies; sigma: noise std in pixel units
+    Output:
+        heatmaps: (B, H, W) mean saliency over the n noisy copies, NumPy
+        targets: (B,) class indices that were explained
+    """
+    device = next(model.parameters()).device
+    images = images.to(device)
+    b, c, h, w = images.shape
+
+    # fix the explained class on the clean images; every noisy copy explains this class
+    if targets is None:
+        with torch.no_grad():
+            targets = model(images).argmax(dim=1)
+
+    # seeded noise on the model's device: same seed -> same maps
+    g = torch.Generator(device=device).manual_seed(seed)
+    smooth_heatmap = np.zeros((b, h, w), dtype=np.float32)
+    for _ in range(n):
+        noise = torch.randn(images.shape, generator=g, device=device) * sigma
+        heat, t = saliency(model, (images + noise).clamp(0, 1), targets=targets)
+        smooth_heatmap += heat / n
+
+    return smooth_heatmap, t
+
+
+def get_patches(heatmap, patch=14):
+    """Pixel maps (B, H, W) -> patch maps (B, H/patch, W/patch), mean over each ViT patch."""
+    heatmap = torch.as_tensor(heatmap, dtype=torch.float32)
+    # (B, H, W) -> (B, 1, H, W): explicit channel axis for avg_pool2d
+    scores = nn.functional.avg_pool2d(heatmap[:, None], patch)
+    return scores[:, 0].numpy()
+
+
+def attribute(model, images, targets=None, method="grad", **kwargs):
+    """
+    Input:
+        method: "grad", "grad_x_input" or "smoothgrad"
+        kwargs: method options, e.g. n and sigma for smoothgrad
+    Output:
+        maps: patch maps (B, 16, 16) as a NumPy array
+        targets: (B,) class indices that were explained
+    """
+    if method in ("grad", "grad_x_input"):
+        heatmap, targets = saliency(model, images, targets=targets, method=method)
+    elif method == "smoothgrad":
+        heatmap, targets = smoothgrad(model, images, targets=targets, **kwargs)
+    else:
+        raise ValueError(f"unknown method {method!r}")
+    return get_patches(heatmap), targets
+
+
+def attribute_loader(model, loader, method="grad", **kwargs):
+    """attribute over a DataLoader, one batch at a time. Returns maps, images, targets."""
+    images, maps, targets = [], [], []
+    for batch in loader:
+        images.append(batch[0])
+        m, t = attribute(model, batch[0], method=method, **kwargs)
+        maps.append(m)
+        targets.append(t)
+    return np.concatenate(maps), torch.cat(images), torch.cat(targets)
+
+
 # 3. Deletion / insertion
 
 
@@ -122,15 +184,16 @@ def baseline_images(image):
     return black, blurred
 
 
-def patch_ranking(heatmap, patch=14):
-    """Rank of every ViT patch by mean saliency, 0 = most important. Patches row by row."""
-    scores = nn.functional.avg_pool2d(
-        torch.as_tensor(heatmap, dtype=torch.float32)[None, None], kernel_size=patch, stride=patch
-    ).flatten()
-    order = torch.argsort(scores, descending=True)
+def patch_ranking(maps, grid=16):
+    """Rank of every patch of one (16, 16) map, 0 = most important. Patches row by row."""
+    maps = torch.as_tensor(maps, dtype=torch.float32)
+    # pixel maps must go through get_patches first
+    if maps.shape != (grid, grid):
+        raise ValueError(f"expected a patch map ({grid}, {grid}), got {tuple(maps.shape)}")
 
+    order = torch.argsort(maps.flatten(), descending=True)
     rank = torch.empty_like(order)
-    rank[order] = torch.arange(len(order), device=order.device)
+    rank[order] = torch.arange(len(order))
     return rank
 
 
@@ -171,7 +234,7 @@ def deletion_insertion(model, image, heatmap, target, step=8, patch=14):
     """
     Input:
         image: one image (3, H, W) in [0, 1]
-        heatmap: its saliency map (H, W)
+        heatmap: its patch map (16, 16), e.g. from get_patches
         target: the class the heatmap explains
     Output:
         dict with fractions, deletion_probs, insertion_probs, auc_del, auc_ins.
@@ -179,7 +242,7 @@ def deletion_insertion(model, image, heatmap, target, step=8, patch=14):
         insertion adds them first to a blurred image (higher AUC = better).
     """
     black, blurred = baseline_images(image)
-    rank = patch_ranking(heatmap, patch=patch)
+    rank = patch_ranking(heatmap, grid=image.shape[-1] // patch)
     masks, fractions = step_mask(rank, step=step, patch=patch, size=image.shape[-1])
     masks = masks.to(image.device)
 
@@ -199,13 +262,14 @@ def deletion_insertion(model, image, heatmap, target, step=8, patch=14):
     }
 
 
-def random_baseline(model, image, target, n_seeds=3, seed=C.SEED, **kwargs):
+def random_baseline(model, image, target, n_seeds=3, seed=C.SEED, patch=14, **kwargs):
     """deletion_insertion for random patch orderings, averaged over n_seeds."""
     rng = np.random.default_rng(seed)
-    size = image.shape[-1]
+    # random patch maps directly: same orderings as random pixel maps, no pooling needed
+    g = image.shape[-1] // patch
     runs = [
         deletion_insertion(
-            model, image, rng.random((size, size), dtype=np.float32), target, **kwargs
+            model, image, rng.random((g, g), dtype=np.float32), target, patch=patch, **kwargs
         )
         for _ in range(n_seeds)
     ]
@@ -289,10 +353,12 @@ def run_pipeline(
     fig_dir.mkdir(parents=True, exist_ok=True)
 
     heatmaps, targets = saliency(model, images, method=method)
+    # patch maps for the curves, pixel maps for the overlay figure
+    patch_maps = get_patches(heatmaps)
 
     rows = []
     for i, image_id in enumerate(image_ids):
-        result = deletion_insertion(model, images[i], heatmaps[i], targets[i], step=step)
+        result = deletion_insertion(model, images[i], patch_maps[i], targets[i], step=step)
         rand = random_baseline(model, images[i], targets[i], n_seeds=n_random, step=step)
 
         pred = model.countries[int(targets[i])]
@@ -336,3 +402,80 @@ def run_pipeline(
             fig.savefig(fig_dir / f"{item.image_id}_cues.png")
 
     return table
+
+
+# 6. Explainability subset (A3)
+
+
+def test_predictions(model, emb_set, countries, device=None):
+    """
+    Input:
+        model: country head, embeddings (N, 512) -> logits (N, C)
+        emb_set: EmbeddingSet restricted to the test split
+        countries: country code per logit index
+    Output:
+        DataFrame with id, country, pred, correct (one row per image)
+    """
+    device = device or get_device()
+    # list -> array, so it can be indexed with an array of class indices
+    countries = np.asarray(countries)
+    model = model.to(device)
+    emb = torch.as_tensor(emb_set.embeddings, device=device, dtype=torch.float32)
+
+    model.eval()
+    with torch.no_grad():
+        logits = model(emb)
+        pred_ids = logits.argmax(dim=1)
+        pred_countries = countries[pred_ids.cpu().numpy()]
+
+    true_countries = np.asarray(emb_set.country)
+    return pd.DataFrame(
+        {
+            "id": emb_set.ids,
+            "country": true_countries,
+            "pred": pred_countries,
+            "correct": pred_countries == true_countries,
+        }
+    )
+
+
+def select_explain(df, countries, n=900, seed=C.SEED):
+    """
+    Input:
+        df: output of test_predictions
+        countries: class list of the head; rows with other countries are dropped
+        n: subset size, half correct and half wrong (the larger group fills a short one)
+        seed: sampling seed
+    Output:
+        DataFrame with up to n rows (same columns as df), sorted by id
+    """
+    # sort first so the sample depends only on the seed, not on row order
+    df = df.sort_values("id").reset_index(drop=True)
+    df = df[df.country.isin(countries)]
+
+    correct, incorrect = df[df.correct], df[~df.correct]
+
+    k_correct = min(n // 2, len(correct))
+    k_incorrect = min(n - k_correct, len(incorrect))
+    k_correct = min(n - k_incorrect, len(correct))
+
+    sub = pd.concat(
+        [
+            correct.sample(k_correct, random_state=seed),
+            incorrect.sample(k_incorrect, random_state=seed),
+        ]
+    )
+
+    sub = sub.sort_values("id").reset_index(drop=True)
+    return sub
+
+
+def save_explain_ids(sub, path=EXPLAIN_IDS_PATH):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sub.to_csv(path, index=False)
+
+
+def load_explain_ids(path=EXPLAIN_IDS_PATH):
+    # ids are numeric strings; without dtype pandas reads them as int64
+    return pd.read_csv(path, dtype={"id": str})
