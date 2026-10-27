@@ -19,7 +19,7 @@ FIGURES_DIR = OUTPUT_DIR / "figures"
 HF_REPO_ID = "osv5m/osv5m"
 
 # path prefix for HfFileSystem
-HF_ROOT = f"datasets/{HF_REPO_ID}"  
+HF_ROOT = f"datasets/{HF_REPO_ID}"
 
 # Sample size. `make` uses this tiny default; a shard holds ~50k images.
 N_TRAIN = 100

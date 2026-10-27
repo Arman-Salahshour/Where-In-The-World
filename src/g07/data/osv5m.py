@@ -7,6 +7,7 @@ images, and the CSV rows of the shards in use. Zips or CSVs already in input/osv
 locally instead.
 """
 
+import io
 import os
 import shutil
 import zipfile
@@ -87,6 +88,22 @@ def metadata_rows(split, ids, shards):
     return df
 
 
+_ZIPS = {}
+
+
+def read_image(rel_path):
+    """Open an image given as 'images/..jpg' (a normal file) or as
+    'images/train/00.zip::00/123.jpg' (a member of a zip, read without extracting).
+    Every process opens its own ZipFile, because DataLoader workers must not share a file handle."""
+    if "::" not in rel_path:
+        return Image.open(C.OSV5M / rel_path)
+    zip_rel, member = rel_path.split("::")
+    key = (os.getpid(), zip_rel)
+    if key not in _ZIPS:
+        _ZIPS[key] = zipfile.ZipFile(C.OSV5M / zip_rel)
+    return Image.open(io.BytesIO(_ZIPS[key].read(member)))
+
+
 # Sample and split
 
 
@@ -114,7 +131,7 @@ def check_splits(splits, n_test):
     assert (splits.split == "test").sum() == n_test, "wrong number of test images"
 
 
-def extract_samples(splits, members):
+def extract_samples(splits, members, zips):
     """Write the sampled images to SAMPLE_DIR/<split>/<id>.jpg, reading only those zip members."""
     shutil.rmtree(C.SAMPLE_DIR, ignore_errors=True)  # start clean: the folder matches the splits
     for s in I.SPLITS:
@@ -122,9 +139,9 @@ def extract_samples(splits, members):
 
     new_paths = []
     for _, row in tqdm(splits.iterrows(), total=len(splits), desc="images"):
-        zf, name = members[row["id"]]
+        zip_rel, name = members[row["id"]]
         dst = C.SAMPLE_DIR / row["split"] / f"{row['id']}.jpg"
-        dst.write_bytes(zf.read(name))
+        dst.write_bytes(zips[zip_rel].read(name))
         new_paths.append(str(dst.relative_to(C.OSV5M)))  # relative, so the data folder can move
     splits["image_path"] = new_paths
 
@@ -132,16 +149,31 @@ def extract_samples(splits, members):
     return splits
 
 
-def build_sample(n_train=C.N_TRAIN, n_val=C.N_VAL, n_test=C.N_TEST, seed=C.SEED, shards=C.SHARDS):
+def locate_samples(splits, members):
+    """Large samples: extract nothing. image_path becomes 'zip path::member', and the zips that
+    are needed are downloaded in full (about 2.5 GB each) so that reading is fast."""
+    splits["image_path"] = [f"{members[i][0]}::{members[i][1]}" for i in splits["id"]]
+    for zip_rel in sorted({p.split("::")[0] for p in splits["image_path"]}):
+        if not (C.OSV5M / zip_rel).exists():
+            _, split, shard = zip_rel.removesuffix(".zip").split("/")  # images/train/00.zip
+            print("downloading", zip_rel)
+            download_images(split, shard)
+    return splits
+
+
+def build_sample(
+    n_train=C.N_TRAIN, n_val=C.N_VAL, n_test=C.N_TEST, seed=C.SEED, shards=C.SHARDS, extract=True
+):
     """Full pipeline: index the zips -> metadata -> split -> extract the sampled images -> parquet.
     Same seed and shards give the same sample."""
     C.OSV5M.mkdir(parents=True, exist_ok=True)
 
-    members, ids = {}, {"train": set(), "test": set()}
+    zips, members, ids = {}, {}, {"train": set(), "test": set()}
     for split in ids:
         for shard in shards:
-            zf, names = list_shard(split, shard)
-            members.update({i: (zf, n) for i, n in names.items()})
+            zip_rel = f"images/{split}/{shard}.zip"
+            zips[zip_rel], names = list_shard(split, shard)
+            members.update({i: (zip_rel, n) for i, n in names.items()})
             ids[split] |= set(names)
 
     train_df = metadata_rows("train", ids["train"], shards)
@@ -152,7 +184,12 @@ def build_sample(n_train=C.N_TRAIN, n_val=C.N_VAL, n_test=C.N_TEST, seed=C.SEED,
     check_splits(splits, n_test)
     assert splits.equals(make_split(*args)), "not reproducible"
 
-    splits = extract_samples(splits, members)
+    if extract:  # noqa: SIM108
+        splits = extract_samples(splits, members, zips)
+    else:
+        splits = locate_samples(splits, members)
+    for zf in zips.values():
+        zf.close()
     splits.to_parquet(C.SPLITS_PATH, index=False)
     return splits
 
@@ -195,7 +232,7 @@ class OSVDataset(Dataset):
 
     def __getitem__(self, key):
         row = self.df.iloc[key]
-        return load_image(C.OSV5M / row["image_path"]), row["id"]
+        return image_transforms(read_image(row["image_path"]).convert("RGB")), row["id"]
 
 
 def make_loader(splits, split, batch_size=C.BATCH_SIZE, shuffle=False, num_workers=None):
