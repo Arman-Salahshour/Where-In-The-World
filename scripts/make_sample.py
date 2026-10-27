@@ -26,6 +26,7 @@ def main():
     parser.add_argument(
         "--shards", nargs="+", default=list(C.SHARDS), help="e.g. 00 01 (~50k each)"
     )
+    parser.add_argument("--test-shards", nargs="+", default=None, help="default: same as --shards")
     args = parser.parse_args()
 
     splits = build_sample(

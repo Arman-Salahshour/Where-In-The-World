@@ -162,22 +162,25 @@ def locate_samples(splits, members):
 
 
 def build_sample(
-    n_train=C.N_TRAIN, n_val=C.N_VAL, n_test=C.N_TEST, seed=C.SEED, shards=C.SHARDS, extract=True
+    n_train=C.N_TRAIN, n_val=C.N_VAL, n_test=C.N_TEST, seed=C.SEED, shards=C.SHARDS, 
+    extract=True, test_shards=None
 ):
     """Full pipeline: index the zips -> metadata -> split -> extract the sampled images -> parquet.
     Same seed and shards give the same sample."""
     C.OSV5M.mkdir(parents=True, exist_ok=True)
 
+    shard_lists = {"train": tuple(shards), "test": tuple(test_shards or shards)}
+
     zips, members, ids = {}, {}, {"train": set(), "test": set()}
-    for split in ids:
-        for shard in shards:
+    for split, split_shards in shard_lists.items():
+        for shard in split_shards:
             zip_rel = f"images/{split}/{shard}.zip"
             zips[zip_rel], names = list_shard(split, shard)
             members.update({i: (zip_rel, n) for i, n in names.items()})
             ids[split] |= set(names)
 
-    train_df = metadata_rows("train", ids["train"], shards)
-    test_df = metadata_rows("test", ids["test"], shards)
+    train_df = metadata_rows("train", ids["train"], shard_lists["train"])
+    test_df = metadata_rows("test", ids["test"], shard_lists["test"])
     args = (train_df, test_df, ids["train"], ids["test"], n_train, n_val, n_test, seed)
     splits = make_split(*args)
 
