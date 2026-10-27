@@ -162,8 +162,13 @@ def locate_samples(splits, members):
 
 
 def build_sample(
-    n_train=C.N_TRAIN, n_val=C.N_VAL, n_test=C.N_TEST, seed=C.SEED, shards=C.SHARDS, 
-    extract=True, test_shards=None
+    n_train=C.N_TRAIN,
+    n_val=C.N_VAL,
+    n_test=C.N_TEST,
+    seed=C.SEED,
+    shards=C.SHARDS,
+    extract=True,
+    test_shards=None,
 ):
     """Full pipeline: index the zips -> metadata -> split -> extract the sampled images -> parquet.
     Same seed and shards give the same sample."""
@@ -196,7 +201,7 @@ def build_sample(
 
     C.SPLITS_PATH.parent.mkdir(parents=True, exist_ok=True)
     splits.to_parquet(C.SPLITS_PATH, index=False)
-    
+
     return splits
 
 

@@ -36,6 +36,7 @@ def main():
         args.seed,
         tuple(args.shards),
         extract=not args.no_extract,
+        test_shards=args.test_shards,
     )
     print(splits.split.value_counts().to_dict(), "->", C.SPLITS_PATH)
 
