@@ -190,7 +190,10 @@ def build_sample(
         splits = locate_samples(splits, members)
     for zf in zips.values():
         zf.close()
+
+    C.SPLITS_PATH.parent.mkdir(parents=True, exist_ok=True)
     splits.to_parquet(C.SPLITS_PATH, index=False)
+    
     return splits
 
 
