@@ -19,8 +19,8 @@ import g07.interfaces as I
 import g07.sphere as sphere
 
 
-class KnnPlaceholder:
-    name = "A_placeholder"
+class KnnPredictor:
+    name = "knn"
 
     def __init__(self, train: I.EmbeddingSet, k: int = 20):
         ok = np.isfinite(train.lat) & np.isfinite(train.lon)

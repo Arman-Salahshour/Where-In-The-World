@@ -100,7 +100,7 @@ def _clustered_embeddings():
 
 def test_placeholder_predicts_the_right_cluster():
     train = _clustered_embeddings()
-    model = knn.KnnPlaceholder(train, k=10)
+    model = knn.KnnPredictor(train, k=10)
     q = np.zeros((2, 8))
     q[0, 0] = 1.0  # looks like the Norwegian cluster
     q[1, 1] = 1.0  # looks like the Japanese cluster

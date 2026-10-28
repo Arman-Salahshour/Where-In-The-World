@@ -24,7 +24,7 @@ import g07.constants as C  # noqa: E402
 import g07.interfaces as I  # noqa: E402
 from g07.data.osv5m import load_splits  # noqa: E402
 from g07.evaluation import evaluate_predictions  # noqa: E402
-from g07.location.knn import KnnPlaceholder  # noqa: E402
+from g07.location.knn import KnnPredictor  # noqa: E402
 from g07.maps import plot_prediction_map  # noqa: E402
 from g07.plotting import set_theme  # noqa: E402
 from g07.sphere import haversine_km  # noqa: E402
@@ -45,7 +45,7 @@ def main():
 
     # 1. A placeholder on val and test
     emb = I.EmbeddingSet.load(args.embeddings)
-    knn = KnnPlaceholder(emb.select("train"), k=args.k)
+    knn = KnnPredictor(emb.select("train"), k=args.k)
     rows = []
     for split in ("val", "test"):
         subset = emb.select(split)
