@@ -54,7 +54,7 @@ class GeoClipEmbedder:
 
 def knn_from_stored(path: str | Path = C.EMBEDDINGS_PATH, k: int = 20) -> I.Predictor:
     """The kNN placeholder, trained on the training images of the stored embeddings."""
-    from g07.models.placeholder_a import KnnPlaceholder
+    from g07.location.knn import KnnPlaceholder
 
     return KnnPlaceholder(I.EmbeddingSet.load(path).select("train"), k=k)
 
