@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from g07 import interfaces as I
-from g07 import locate, worldmap
+from g07.location import locate, worldmap
 
 # In this file LLM was used to design the tests.
 

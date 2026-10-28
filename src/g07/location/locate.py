@@ -1,4 +1,4 @@
-"""Image in, word map out.
+"""Image in, world map out.
 
 image file -> embedder -> predictor -> Prediction -> map.html
 
@@ -8,7 +8,7 @@ so the map shows mape up locations. Later:
     embedder    the frozen GeoCLIP image encoder
     predictor   the shared heads, the vMF mixture and flow matching of comp A
 
-Useage: python -m g07.locate path/to/image.jpg [output.hmtl]
+Useage: python -m g07.location.locate path/to/image.jpg [output.hmtl]
 """
 
 from __future__ import annotations
@@ -22,9 +22,9 @@ import numpy as np
 
 from g07 import constants as C
 from g07 import interfaces as I
-from g07 import worldmap
 from g07.contract_demo import DummyPredictor
 from g07.data import encoder
+from g07.location import worldmap
 
 Embedder = Callable[[Path], np.ndarray]
 
@@ -54,9 +54,9 @@ class GeoClipEmbedder:
 
 def knn_from_stored(path: str | Path = C.EMBEDDINGS_PATH, k: int = 20) -> I.Predictor:
     """The kNN placeholder, trained on the training images of the stored embeddings."""
-    from g07.models.placeholder_a import KnnPlaceholder
+    from g07.location.knn import KnnPredictor
 
-    return KnnPlaceholder(I.EmbeddingSet.load(path).select("train"), k=k)
+    return KnnPredictor(I.EmbeddingSet.load(path).select("train"), k=k)
 
 
 def locate(

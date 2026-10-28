@@ -8,7 +8,7 @@ What is drawn
     greek marker    the true location, if it is known
 
 
-Demo: python -m g07.worldmap [output.html]
+Demo: python -m g07.location.worldmap [output.html]
 """
 
 from __future__ import annotations
