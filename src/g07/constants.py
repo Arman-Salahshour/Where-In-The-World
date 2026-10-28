@@ -8,7 +8,7 @@ SEED = 42
 # Paths. Data lives in input/ (override with the INPUT_DIR env var), generated files in output/.
 ROOT = Path(__file__).resolve().parents[2]
 INPUT_DIR = Path(os.environ.get("INPUT_DIR", ROOT / "input"))
-OUTPUT_DIR = ROOT / "output"
+OUTPUT_DIR = Path(os.environ.get("OUTPUT_DIR", ROOT / "output"))
 OSV5M = INPUT_DIR / "osv5m"
 SAMPLE_DIR = OSV5M / "images" / "sample"
 SPLITS_PATH = SAMPLE_DIR / "splits.parquet"
@@ -19,7 +19,7 @@ FIGURES_DIR = OUTPUT_DIR / "figures"
 HF_REPO_ID = "osv5m/osv5m"
 
 # path prefix for HfFileSystem
-HF_ROOT = f"datasets/{HF_REPO_ID}"  
+HF_ROOT = f"datasets/{HF_REPO_ID}"
 
 # Sample size. `make` uses this tiny default; a shard holds ~50k images.
 N_TRAIN = 100

@@ -19,8 +19,10 @@ def main():
 
     splits = load_splits()
     encoder = load_geo_encoder()
-    sim = check_preprocessing(encoder, C.OSV5M / splits.image_path.iloc[0])
-    assert sim > 0.99, f"preprocessing does not match GeoCLIP (cosine {sim:.4f})"
+    first = splits.image_path.iloc[0]
+    if "::" not in first:  # the check opens a plain file, large samples live inside zips
+        sim = check_preprocessing(encoder, C.OSV5M / first)
+        assert sim > 0.99, f"preprocessing does not match GeoCLIP (cosine {sim:.4f})"
 
     emb, info = embed_sample(encoder, splits, args.batch_size)
     save_embeddings(emb, info)
