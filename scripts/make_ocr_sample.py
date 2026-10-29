@@ -134,7 +134,7 @@ def performance_summary(metrics, seen, scanned):
 def collect_balanced(
     candidates, read_image, reader, with_text, without_text, confidence, seed,
     checkpoint_path=None, checkpoint_minutes=10, max_hours=None, resume=False,
-    checkpoint_key=None, with_metatext=0,
+    checkpoint_key=None,
     vertical_margin=DEFAULT_VERTICAL_MARGIN,
     horizontal_margin=DEFAULT_HORIZONTAL_MARGIN,
     banner_width=DEFAULT_BANNER_WIDTH,
@@ -153,7 +153,6 @@ def collect_balanced(
         max_hours: optional maximum scanning runtime per invocation
         resume: restore saved sampling state when True
         checkpoint_key: identity of this run's input data and configuration
-        with_metatext: target count of images with only overlay text
         vertical_margin: top/bottom metatext zone fraction
         horizontal_margin: left/right metatext zone fraction
         banner_width: minimum width fraction for top/bottom banners
@@ -163,8 +162,7 @@ def collect_balanced(
     if resume and checkpoint_path is None:
         raise ValueError("--resume requires a checkpoint path")
     rng = np.random.default_rng(seed)
-    quotas = {"text": with_text, "metatext": with_metatext,
-              "no_text": without_text}
+    quotas = {"text": with_text, "no_text": without_text}
     buckets = {name: [] for name in quotas}
     seen = {name: 0 for name in quotas}
     failures = []
@@ -185,7 +183,7 @@ def collect_balanced(
         # Checkpoints are local pickle files: never load one from an untrusted source.
         with checkpoint_path.open("rb") as handle:
             state = pickle.load(handle)
-        if state.get("version") != 2 or state.get("key") != checkpoint_key:
+        if state.get("version") != 3 or state.get("key") != checkpoint_key:
             raise ValueError("Checkpoint does not match this dataset or run settings")
         scanned = state["scanned"]
         buckets = state["buckets"]
@@ -213,7 +211,7 @@ def collect_balanced(
             # Count the write before serializing; its duration is recorded afterward.
             metrics["checkpoint_count"] += 1
             save_checkpoint(checkpoint_path, {
-                "version": 2,
+                "version": 3,
                 "key": checkpoint_key,
                 "scanned": scanned,
                 "buckets": buckets,
@@ -235,7 +233,6 @@ def collect_balanced(
         with tqdm(candidates[scanned:], desc="OCR candidates", unit="img") as progress:
             progress.set_postfix_str(
                 f"text={seen['text']}/{with_text}, "
-                f"metatext={seen['metatext']}/{with_metatext}, "
                 f"no_text={seen['no_text']}/{without_text}"
             )
             for row in progress:
@@ -262,7 +259,7 @@ def collect_balanced(
                 except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
                     failures.append({"image_id": str(row["id"]), "error": str(exc)})
                 else:
-                    category, overlay_labels = classify_ocr(
+                    _, overlay_labels = classify_ocr(
                         detections, item.width, item.height,
                         vertical_margin=vertical_margin,
                         horizontal_margin=horizontal_margin,
@@ -275,6 +272,9 @@ def collect_balanced(
                         )
                     # Box.label remains "text" for compatibility with the shared
                     # interface; OCR region labels are saved in ocr_text.json.
+                    # All OCR-positive images belong to the text quota,
+                    # regardless of whether the regions are metatext.
+                    category = "text" if item.boxes else "no_text"
                     seen[category] += 1
                     if quotas[category]:
                         reservoir_add(
@@ -285,7 +285,6 @@ def collect_balanced(
                 metrics["profiled_scanned"] += 1
                 progress.set_postfix_str(
                     f"text={seen['text']}/{with_text}, "
-                    f"metatext={seen['metatext']}/{with_metatext}, "
                     f"no_text={seen['no_text']}/{without_text}"
                 )
                 if checkpoint_path is not None and time.monotonic() >= next_checkpoint:
@@ -308,13 +307,10 @@ def collect_balanced(
         "candidates_examined": scanned,
         "images_ocr_processed": sum(seen.values()),
         "detected_with_text": seen["text"],
-        "detected_with_metatext": seen["metatext"],
         "detected_without_text": seen["no_text"],
         "selected_with_text": len(buckets["text"]),
-        "selected_with_metatext": len(buckets["metatext"]),
         "selected_without_text": len(buckets["no_text"]),
         "target_with_text": with_text,
-        "target_with_metatext": with_metatext,
         "target_without_text": without_text,
         "failed_count": len(failures),
         "failed": failures,
@@ -326,13 +322,97 @@ def collect_balanced(
 
 
 
+
+def export_selected_images(frame, read_bytes, image_root):
+    """
+    Input:
+        frame: Selected-image manifest with image paths and categories.
+        read_bytes: Callable returning source image bytes for a manifest row.
+        image_root: Root directory for OSV-5M image paths.
+    Output:
+        result: Number copied, skipped, and duration of image export.
+    """
+    started = time.monotonic()
+    copied = 0
+    skipped = 0
+    for row in tqdm(frame.to_dict("records"), desc="Export selected images", unit="img"):
+        relative = Path(row["image_path"])
+        target = image_root / relative
+        if target.is_file():
+            skipped += 1
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f"{target.name}.tmp.{os.getpid()}")
+        try:
+            temporary.write_bytes(read_bytes(row))
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+        copied += 1
+    return {
+        "copied": copied,
+        "skipped_existing": skipped,
+        "total": len(frame),
+        "seconds": round(time.monotonic() - started, 3),
+    }
+
+
+def export_images_only(args):
+    """
+    Input:
+        args: Command-line arguments identifying an existing OCR export.
+    Output:
+        result: None; writes selected images without running OCR.
+    """
+    out_dir = C.OUTPUT_DIR / args.output_name / args.split
+    manifest_path = out_dir / "splits.parquet"
+    stats_path = out_dir / "stats.json"
+    if not manifest_path.is_file() or not stats_path.is_file():
+        raise FileNotFoundError(
+            f"Missing manifest or stats in {out_dir}; run OCR sampling first"
+        )
+    frame = pd.read_parquet(manifest_path)
+    stats = json.loads(stats_path.read_text(encoding="utf-8"))
+    source = stats["source"]
+    zips = []
+    try:
+        if source == "sample":
+            if "source_image_path" not in frame.columns:
+                raise ValueError(
+                    "Sample-based export requires source_image_path in the manifest"
+                )
+
+            def read_bytes(row):
+                return (C.OSV5M / row["source_image_path"]).read_bytes()
+        elif source == "shards":
+            split = "test" if stats["split"] == "test" else "train"
+            selected_ids = set(frame["id"].astype(str))
+            members = {}
+            for shard in stats["shards"]:
+                zf, names = list_shard(split, shard)
+                zips.append(zf)
+                for image_id, member_name in names.items():
+                    if str(image_id) in selected_ids:
+                        members[str(image_id)] = (zf, member_name)
+
+            def read_bytes(row):
+                zf, member_name = members[str(row["id"])]
+                return zf.read(member_name)
+        else:
+            raise ValueError(f"Unsupported source in stats.json: {source}")
+
+        result = export_selected_images(frame, read_bytes, C.OSV5M)
+        print(json.dumps(result, indent=2))
+    finally:
+        for zf in zips:
+            zf.close()
+
+
 def main():
     main_started = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--with-text", type=int, required=True)
-    parser.add_argument("--without-text", type=int, required=True)
-    parser.add_argument("--with-metatext", type=int, default=0,
-                        help="Target count of images with camera overlays/watermarks")
+    parser.add_argument("--with-text", type=int, default=None)
+    parser.add_argument("--without-text", type=int, default=None)
     parser.add_argument("--split", choices=("train", "val", "test"), default="train",
                         help="Source dataset split; val uses train shard pool, like make_sample")
     parser.add_argument("--source", choices=("shards", "sample"), default="shards",
@@ -355,9 +435,15 @@ def main():
                         help="Save restart-safe progress at this interval (default: 10)")
     parser.add_argument("--resume", action="store_true",
                         help="Continue from a previously saved checkpoint")
+    parser.add_argument("--download-images", action="store_true",
+                        help="Copy selected images after saving annotations (default: off)")
+    parser.add_argument("--export-images-only", action="store_true",
+                        help="Copy selected images using existing splits.parquet; skip OCR")
     args = parser.parse_args()
-    if (min(args.with_text, args.without_text, args.with_metatext) < 0
-            or not (args.with_text + args.without_text + args.with_metatext)):
+    if not args.export_images_only and (args.with_text is None or args.without_text is None):
+        parser.error("--with-text and --without-text are required for OCR scanning")
+    if not args.export_images_only and (min(args.with_text, args.without_text) < 0
+            or not (args.with_text + args.without_text)):
         parser.error("quotas must be nonnegative, with at least one positive")
     if not 0 <= args.confidence <= 1:
         parser.error("--confidence must be in [0, 1]")
@@ -374,6 +460,10 @@ def main():
         parser.error("--max-hours must be positive")
     if args.checkpoint_minutes <= 0:
         parser.error("--checkpoint-minutes must be positive")
+
+    if args.export_images_only:
+        export_images_only(args)
+        return
 
     import easyocr
 
@@ -442,8 +532,7 @@ def main():
             "shards": args.shards if args.source == "shards" else [],
             "with_text": args.with_text,
             "without_text": args.without_text,
-            "with_metatext": args.with_metatext,
-            "classification_version": 2,
+            "classification_version": 3,
             "vertical_margin": args.vertical_margin,
             "horizontal_margin": args.horizontal_margin,
             "banner_width": args.banner_width,
@@ -458,7 +547,6 @@ def main():
             args.confidence, args.seed, checkpoint_path=checkpoint_path,
             checkpoint_minutes=args.checkpoint_minutes, max_hours=args.max_hours,
             resume=args.resume, checkpoint_key=checkpoint_key,
-            with_metatext=args.with_metatext,
             vertical_margin=args.vertical_margin,
             horizontal_margin=args.horizontal_margin,
             banner_width=args.banner_width,
@@ -466,23 +554,24 @@ def main():
 
         image_dir = C.OSV5M / "images" / args.output_name / args.split
         out_dir.mkdir(parents=True, exist_ok=True)
-        image_dir.mkdir(parents=True, exist_ok=True)
-        for category_name in ("text", "metatext", "no_text"):
-            (image_dir / category_name).mkdir(parents=True, exist_ok=True)
         export_started = time.monotonic()
         output_rows = []
         boxes = []
         ocr_records = []
         for row, item, detections, category in tqdm(
-            selected, desc="Save selected images"
+            selected, desc="Prepare selected annotations"
         ):
             target = image_dir / category / f"{row['id']}.jpg"
-            target.write_bytes(read_bytes(row))
             record = dict(row)
+            if args.source == "sample":
+                record["source_image_path"] = str(row["image_path"])
             record["split"] = args.split
             record["image_path"] = str(target.relative_to(C.OSV5M))
             record["has_text"] = bool(item.boxes)
             record["text_category"] = category
+            record["metatext_only"] = bool(detections) and all(
+                detection["is_metatext"] for detection in detections
+            )
             record["has_scene_text"] = any(
                 not detection["is_metatext"] for detection in detections
             )
@@ -528,6 +617,16 @@ def main():
             time.monotonic() - main_started, 3
         )
         (out_dir / "stats.json").write_text(json.dumps(stats, indent=2))
+        if args.download_images:
+            if args.source == "sample":
+                def export_read_bytes(row):
+                    return (C.OSV5M / row["source_image_path"]).read_bytes()
+            else:
+                export_read_bytes = read_bytes
+            export_result = export_selected_images(result, export_read_bytes, C.OSV5M)
+            stats["performance"]["image_export_seconds"] = export_result["seconds"]
+            stats["image_export"] = export_result
+            (out_dir / "stats.json").write_text(json.dumps(stats, indent=2))
         print(json.dumps(stats, indent=2))
         print("->", out_dir)
         if not stats["targets_met"]:
