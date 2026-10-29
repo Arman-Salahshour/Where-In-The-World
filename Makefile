@@ -80,6 +80,10 @@ $(HEAD): $(EMBEDDINGS) | $(STAMP)
 baselines-dummy: | $(STAMP)
 	$(PYTHON) scripts/run_baselines.py --dummy
 
+# tables and plots of the location models from output/location/runs.csv
+location-report: | $(STAMP)
+	$(PYTHON) scripts/location_report.py
+
 # B1: saliency heatmaps, deletion/insertion curves and DINO cue boxes for N_EXPLAIN images.
 # Builds data, embeddings and the head first if needed; GPU recommended. Output: output/explain/
 N_EXPLAIN ?= 5
