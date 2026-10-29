@@ -10,6 +10,7 @@ from g07.location.flow_matching import (
     FlowPredictor,
     VelocityNet,
     fit_flow,
+    flow_log_density,
     medoid,
     path_sample,
     sample_flow,
@@ -67,3 +68,35 @@ def test_medoid_ignores_an_outlier():
     assert np.allclose(
         sphere.haversine_km(np.array(medoid(samples)), cluster.mean(axis=0)), 0, atol=100
     )
+
+
+class RotationField:
+    """A flow that only turns the globe around the z axis: it spreads nothing out."""
+
+    def __call__(self, x, t, cond):
+        return torch.stack([-x[:, 1], x[:, 0], torch.zeros_like(x[:, 0])], dim=-1)
+
+
+def test_a_rotation_keeps_the_density_uniform():
+    points = np.array([[10.0, 20.0], [-60.0, 100.0], [80.0, -170.0]])
+    log_density = flow_log_density(RotationField(), np.zeros((3, 1)), points, steps=20)
+    assert np.allclose(log_density, -np.log(4 * np.pi), atol=1e-5)
+
+
+def test_flow_density_matches_the_true_density_and_integrates_to_one():
+    torch.manual_seed(0)
+    rng = np.random.default_rng(0)
+    centre, kappa = np.array([40.0, 10.0]), 8.0  # a wide blob, easy to learn
+    latlon = sphere.sample_vmf(centre, kappa, 3000, rng)
+    net = fit_flow(np.zeros((3000, 1)), latlon, hidden=(64, 64), steps=2500, batch_size=256)
+
+    test_points = sphere.sample_vmf(centre, kappa, 300, rng)
+    got = flow_log_density(net, np.zeros((300, 1)), test_points, steps=50)
+    want = sphere.vmf_logpdf(test_points, centre, kappa)
+    assert np.abs(got - want).mean() < 0.2
+
+    lat, lon = np.meshgrid(np.arange(-87.5, 90, 5.0), np.arange(-177.5, 180, 5.0), indexing="ij")
+    grid = np.stack([lat.ravel(), lon.ravel()], axis=-1)
+    area = np.cos(np.radians(grid[:, 0])) * np.radians(5.0) ** 2  # steradians of each cell
+    density = np.exp(flow_log_density(net, np.zeros((len(grid), 1)), grid, steps=50))
+    assert abs((density * area).sum() - 1.0) < 0.1
