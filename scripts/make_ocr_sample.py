@@ -1,7 +1,12 @@
 """Build an OCR-balanced OSV-5M subset without changing the shared sample."""
 
 import argparse
+import hashlib
 import json
+import os
+import pickle
+import signal
+import time
 import zipfile
 from pathlib import Path
 
@@ -13,7 +18,14 @@ from tqdm import tqdm
 import g07.constants as C
 from g07.data.osv5m import list_shard, load_splits, metadata_rows
 from g07.interfaces import save_boxes
-from g07.ocr import detect_text
+from g07.ocr import (
+    DEFAULT_BANNER_WIDTH,
+    DEFAULT_HORIZONTAL_MARGIN,
+    DEFAULT_VERTICAL_MARGIN,
+    classify_ocr,
+    detect_text,
+)
+
 
 
 def reservoir_add(bucket, entry, seen, limit, rng):
@@ -26,54 +38,188 @@ def reservoir_add(bucket, entry, seen, limit, rng):
             bucket[index] = entry
 
 
-def collect_balanced(candidates, read_image, reader, with_text, without_text, confidence, seed):
-    """Iterate random candidates until both quotas; retain uniform samples per class.
-
-    Returns selected (metadata, ImageBoxes) pairs and stats. Failed OCRs do not
-    count towards either quota. `read_image(row)` must return an RGB array.
+def save_checkpoint(path, state):
     """
+    Input:
+        path: destination checkpoint file
+        state: sampling state to persist
+    Output:
+        return_value: None; state is written atomically
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        with temporary.open("wb") as handle:
+            pickle.dump(state, handle, protocol=pickle.HIGHEST_PROTOCOL)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def collect_balanced(
+    candidates, read_image, reader, with_text, without_text, confidence, seed,
+    checkpoint_path=None, checkpoint_minutes=10, max_hours=None, resume=False,
+    checkpoint_key=None, with_metatext=0,
+    vertical_margin=DEFAULT_VERTICAL_MARGIN,
+    horizontal_margin=DEFAULT_HORIZONTAL_MARGIN,
+    banner_width=DEFAULT_BANNER_WIDTH,
+):
+    """
+    Input:
+        candidates: deterministic, ordered candidate metadata records
+        read_image: callable returning an RGB image array for a row
+        reader: OCR reader instance
+        with_text: target count of images with text
+        without_text: target count of images without text
+        confidence: OCR confidence threshold
+        seed: random generator seed
+        checkpoint_path: optional path for restart-safe state
+        checkpoint_minutes: time between durable checkpoints
+        max_hours: optional maximum scanning runtime per invocation
+        resume: restore saved sampling state when True
+        checkpoint_key: identity of this run's input data and configuration
+        with_metatext: target count of images with only overlay text
+        vertical_margin: top/bottom metatext zone fraction
+        horizontal_margin: left/right metatext zone fraction
+        banner_width: minimum width fraction for top/bottom banners
+    Output:
+        return_value: selected records and sampling statistics
+    """
+    if resume and checkpoint_path is None:
+        raise ValueError("--resume requires a checkpoint path")
     rng = np.random.default_rng(seed)
-    buckets = {True: [], False: []}
-    seen = {True: 0, False: 0}
+    quotas = {"text": with_text, "metatext": with_metatext,
+              "no_text": without_text}
+    buckets = {name: [] for name in quotas}
+    seen = {name: 0 for name in quotas}
     failures = []
     scanned = 0
-    for row in tqdm(candidates, desc="OCR candidates"):
-        if seen[True] >= with_text and seen[False] >= without_text:
-            break
-        scanned += 1
-        try:
-            image = read_image(row)
-            item = detect_text(image, reader, str(row["id"]), confidence)
-        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
-            failures.append({"image_id": str(row["id"]), "error": str(exc)})
-            continue
-        has_text = bool(item.boxes)
-        seen[has_text] += 1
-        limit = with_text if has_text else without_text
-        reservoir_add(buckets[has_text], (row, item), seen[has_text], limit, rng)
+    if resume:
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(f"No checkpoint found: {checkpoint_path}")
+        # Checkpoints are local pickle files: never load one from an untrusted source.
+        with checkpoint_path.open("rb") as handle:
+            state = pickle.load(handle)
+        if state.get("version") != 2 or state.get("key") != checkpoint_key:
+            raise ValueError("Checkpoint does not match this dataset or run settings")
+        scanned = state["scanned"]
+        buckets = state["buckets"]
+        seen = state["seen"]
+        failures = state["failures"]
+        rng.bit_generator.state = state["rng_state"]
+        if scanned > len(candidates):
+            raise ValueError("Checkpoint position exceeds the candidate pool")
 
-    selected = buckets[True] + buckets[False]
-    # Shuffle the final set independently of class and detection order.
-    rng.shuffle(selected)
+    started = time.monotonic()
+    deadline = started + max_hours * 3600 if max_hours is not None else None
+    next_checkpoint = started + checkpoint_minutes * 60
+    stop_requested = False
+    stop_reason = None
+
+    def request_stop(signum, frame):
+        nonlocal stop_requested
+        stop_requested = True
+
+    def persist():
+        if checkpoint_path is not None:
+            save_checkpoint(checkpoint_path, {
+                "version": 2,
+                "key": checkpoint_key,
+                "scanned": scanned,
+                "buckets": buckets,
+                "seen": seen,
+                "failures": failures,
+                "rng_state": rng.bit_generator.state,
+            })
+
+    previous_handlers = {}
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        if hasattr(signal, "signal"):
+            try:
+                previous_handlers[signum] = signal.signal(signum, request_stop)
+            except ValueError:
+                pass  # Signal handlers are only supported in the main thread.
+    try:
+        for row in tqdm(candidates[scanned:], desc="OCR candidates"):
+            if all(seen[name] >= limit for name, limit in quotas.items()):
+                stop_reason = "targets_met"
+                break
+            if stop_requested or (deadline is not None and time.monotonic() >= deadline):
+                stop_reason = "interrupted" if stop_requested else "time_limit"
+                break
+            try:
+                image = read_image(row)
+                item, detections = detect_text(
+                    image, reader, str(row["id"]), confidence,
+                    return_detections=True,
+                )
+            except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
+                failures.append({"image_id": str(row["id"]), "error": str(exc)})
+            else:
+                category, overlay_labels = classify_ocr(
+                    detections, item.width, item.height,
+                    vertical_margin=vertical_margin,
+                    horizontal_margin=horizontal_margin,
+                    banner_width=banner_width,
+                )
+                for detection, is_overlay in zip(detections, overlay_labels):
+                    detection["is_metatext"] = is_overlay
+                    detection["region_type"] = (
+                        "metatext" if is_overlay else "scene_text"
+                    )
+                # Box.label remains "text" for compatibility with the shared
+                # interface; OCR region labels are saved in ocr_text.json.
+                seen[category] += 1
+                if quotas[category]:
+                    reservoir_add(
+                        buckets[category], (row, item, detections, category),
+                        seen[category], quotas[category], rng
+                    )
+            scanned += 1
+            if checkpoint_path is not None and time.monotonic() >= next_checkpoint:
+                persist()
+                next_checkpoint = time.monotonic() + checkpoint_minutes * 60
+    finally:
+        persist()
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
+
+    targets_met = all(seen[name] >= limit for name, limit in quotas.items())
+    if stop_reason is None:
+        stop_reason = "targets_met" if targets_met else "candidate_pool_exhausted"
+    selected = sum((buckets[name] for name in quotas), [])
+    # Shuffle a copy with a separate RNG so saving output never changes resume state.
+    shuffle_rng = np.random.default_rng(seed)
+    shuffle_rng.shuffle(selected)
     return selected, {
         "candidates_examined": scanned,
         "images_ocr_processed": sum(seen.values()),
-        "detected_with_text": seen[True],
-        "detected_without_text": seen[False],
-        "selected_with_text": len(buckets[True]),
-        "selected_without_text": len(buckets[False]),
+        "detected_with_text": seen["text"],
+        "detected_with_metatext": seen["metatext"],
+        "detected_without_text": seen["no_text"],
+        "selected_with_text": len(buckets["text"]),
+        "selected_with_metatext": len(buckets["metatext"]),
+        "selected_without_text": len(buckets["no_text"]),
         "target_with_text": with_text,
+        "target_with_metatext": with_metatext,
         "target_without_text": without_text,
         "failed_count": len(failures),
         "failed": failures,
-        "targets_met": seen[True] >= with_text and seen[False] >= without_text,
+        "targets_met": targets_met,
+        "stop_reason": stop_reason,
+        "can_resume": not targets_met and scanned < len(candidates),
     }
+
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--with-text", type=int, required=True)
     parser.add_argument("--without-text", type=int, required=True)
+    parser.add_argument("--with-metatext", type=int, default=0,
+                        help="Target count of images with camera overlays/watermarks")
     parser.add_argument("--split", choices=("train", "val", "test"), default="train",
                         help="Source dataset split; val uses train shard pool, like make_sample")
     parser.add_argument("--source", choices=("shards", "sample"), default="shards",
@@ -81,16 +227,40 @@ def main():
     parser.add_argument("--shards", nargs="+", default=list(C.SHARDS))
     parser.add_argument("--seed", type=int, default=C.SEED)
     parser.add_argument("--confidence", type=float, default=0.3)
+    parser.add_argument("--vertical-margin", type=float, default=0.10,
+                        help="Top/bottom edge fraction for metatext (default: 0.10)")
+    parser.add_argument("--horizontal-margin", type=float, default=0.20,
+                        help="Left/right edge fraction for metatext (default: 0.20)")
+    parser.add_argument("--banner-width", type=float, default=0.75,
+                        help="Min OCR-box width fraction for top/bottom banner (default: 0.75)")
     parser.add_argument("--gpu", action="store_true", help="Use GPU for EasyOCR if available")
     parser.add_argument("--output-name", default="ocr_balanced",
                         help="Subfolder name under output/ and input/osv5m/images/")
+    parser.add_argument("--max-hours", type=float, default=None,
+                        help="Stop OCR scanning after this many hours and save partial output")
+    parser.add_argument("--checkpoint-minutes", type=float, default=10,
+                        help="Save restart-safe progress at this interval (default: 10)")
+    parser.add_argument("--resume", action="store_true",
+                        help="Continue from a previously saved checkpoint")
     args = parser.parse_args()
-    if args.with_text < 0 or args.without_text < 0 or not (args.with_text + args.without_text):
+    if (min(args.with_text, args.without_text, args.with_metatext) < 0
+            or not (args.with_text + args.without_text + args.with_metatext)):
         parser.error("quotas must be nonnegative, with at least one positive")
     if not 0 <= args.confidence <= 1:
         parser.error("--confidence must be in [0, 1]")
+    if not 0 <= args.vertical_margin < 0.5:
+        parser.error("--vertical-margin must be in [0, 0.5)")
+    if not 0 <= args.horizontal_margin < 0.5:
+        parser.error("--horizontal-margin must be in [0, 0.5)")
+    if not 0 < args.banner_width <= 1:
+        parser.error("--banner-width must be in (0, 1]")
     if not args.output_name or Path(args.output_name).name != args.output_name or args.output_name in (".", "..", "sample"):
         parser.error("--output-name must be a safe single directory name other than 'sample'")
+
+    if args.max_hours is not None and args.max_hours <= 0:
+        parser.error("--max-hours must be positive")
+    if args.checkpoint_minutes <= 0:
+        parser.error("--checkpoint-minutes must be positive")
 
     import easyocr
 
@@ -140,40 +310,101 @@ def main():
             with Image.open(BytesIO(read_bytes(row))) as src:
                 return np.asarray(src.convert("RGB"))
 
-        reader = easyocr.Reader(["en"], gpu=args.gpu)
-        selected, stats = collect_balanced(candidates, read_image, reader,
-                                           args.with_text, args.without_text,
-                                           args.confidence, args.seed)
-
         out_dir = C.OUTPUT_DIR / args.output_name / args.split
+        out_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint_path = out_dir / "sampling_checkpoint.pkl"
+        if checkpoint_path.exists() and not args.resume:
+            parser.error(
+                f"Checkpoint already exists at {checkpoint_path}; use --resume "
+                "or remove the checkpoint to start a new run"
+            )
+        candidate_ids = (str(row["id"]) for row in candidates)
+        candidate_digest = hashlib.sha256(
+            "\n".join(candidate_ids).encode("utf-8")
+        ).hexdigest()
+        checkpoint_key = {
+            "candidate_digest": candidate_digest,
+            "split": args.split,
+            "source": args.source,
+            "shards": args.shards if args.source == "shards" else [],
+            "with_text": args.with_text,
+            "without_text": args.without_text,
+            "with_metatext": args.with_metatext,
+            "classification_version": 2,
+            "vertical_margin": args.vertical_margin,
+            "horizontal_margin": args.horizontal_margin,
+            "banner_width": args.banner_width,
+            "confidence": args.confidence,
+            "seed": args.seed,
+        }
+        reader = easyocr.Reader(["en"], gpu=args.gpu)
+        selected, stats = collect_balanced(
+            candidates, read_image, reader, args.with_text, args.without_text,
+            args.confidence, args.seed, checkpoint_path=checkpoint_path,
+            checkpoint_minutes=args.checkpoint_minutes, max_hours=args.max_hours,
+            resume=args.resume, checkpoint_key=checkpoint_key,
+            with_metatext=args.with_metatext,
+            vertical_margin=args.vertical_margin,
+            horizontal_margin=args.horizontal_margin,
+            banner_width=args.banner_width,
+        )
+
         image_dir = C.OSV5M / "images" / args.output_name / args.split
         out_dir.mkdir(parents=True, exist_ok=True)
         image_dir.mkdir(parents=True, exist_ok=True)
         output_rows = []
         boxes = []
-        for row, item in tqdm(selected, desc="Save selected images"):
+        ocr_records = []
+        for row, item, detections, category in tqdm(
+            selected, desc="Save selected images"
+        ):
             target = image_dir / f"{row['id']}.jpg"
             target.write_bytes(read_bytes(row))
             record = dict(row)
             record["split"] = args.split
             record["image_path"] = str(target.relative_to(C.OSV5M))
             record["has_text"] = bool(item.boxes)
+            record["text_category"] = category
+            record["has_scene_text"] = any(
+                not detection["is_metatext"] for detection in detections
+            )
+            record["has_metatext"] = any(
+                detection["is_metatext"] for detection in detections
+            )
+            record["ocr_text"] = " ".join(
+                detection["text"] for detection in detections
+            )
             record["n_text_boxes"] = len(item.boxes)
+            record["n_scene_text_boxes"] = sum(
+                not detection["is_metatext"] for detection in detections
+            )
+            record["n_metatext_boxes"] = sum(
+                detection["is_metatext"] for detection in detections
+            )
             output_rows.append(record)
             boxes.append(item)
+            ocr_records.append({"image_id": str(row["id"]),
+                                "category": category, "detections": detections})
 
         # Preserve all original OSV metadata, plus the OCR labels.
         result = pd.DataFrame(output_rows)
         result.to_parquet(out_dir / "splits.parquet", index=False)
         save_boxes(boxes, out_dir / "boxes.json")
+        (out_dir / "ocr_text.json").write_text(
+            json.dumps(ocr_records, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
         stats.update({"split": args.split, "source": args.source, "shards": args.shards,
                       "seed": args.seed, "confidence_threshold": args.confidence,
+                      "vertical_margin": args.vertical_margin,
+                      "horizontal_margin": args.horizontal_margin,
+                      "banner_width": args.banner_width,
                       "candidate_pool_size": len(candidates)})
         (out_dir / "stats.json").write_text(json.dumps(stats, indent=2))
         print(json.dumps(stats, indent=2))
         print("->", out_dir)
         if not stats["targets_met"]:
-            print("WARNING: candidate pool exhausted before all quotas were met; see stats.json")
+            print(f"WARNING: targets incomplete ({stats['stop_reason']}); "
+                  "partial results saved; use --resume to continue if candidates remain")
     finally:
         for zf in zips:
             zf.close()
