@@ -25,7 +25,7 @@ from torch import nn
 
 from g07 import interfaces as I  # noqa: E741
 from g07 import sphere
-from g07.models.baselines import MLP
+from g07.location.networks import Mlp
 
 KAPPA_MIN = 1.0  # a very wide bump
 KAPPA_MAX = 1.0e4  # a narrow bump, stops the head from collapsing onto a single images
@@ -37,7 +37,7 @@ class VmfHead(nn.Module):
     def __init__(self, input_dim: int, k: int = 5):
         super().__init__()
         self.k = k
-        self.net = MLP(input_dim, 5 * k)  # k logits, 3k centre numbers, k log kappas
+        self.net = Mlp(input_dim, 5 * k)  # k logits, 3k centre numbers, k log kappas
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Returns log weights (N, K), centres as unit vectors (N, K, 3) and kappas (N, K)."""
@@ -129,7 +129,7 @@ def fit_vmf_head(
 class VmfPredictor:
     """Shared Predictor contract: Returns the density (mixture), samples from it and a point."""
 
-    name = "A_vmf"
+    name = "vmf_mixture"
 
     def __init__(self, head: VmfHead, n_samples: int = 100, seed: int = 0):
         self.head = head.cpu().eval()

@@ -314,7 +314,7 @@ class ResultRow:
     "test_text_masked" or "test_random_masked".
     """
 
-    model: str  # for example "shared_classifier" or "A_placeholder"
+    model: str  # for example "shared_classifier" or "knn"
     split: str
     metric: str
     value: float
@@ -375,6 +375,6 @@ def examples() -> dict:
     ]
     rows = [
         ResultRow("shared_classifier", "test", "country_acc", 0.25, n=4, notes="dummy"),
-        ResultRow("A_placeholder", "test", "haversine_km_median", 120.0, n=4, notes="dummy"),
+        ResultRow("knn", "test", "haversine_km_median", 120.0, n=4, notes="dummy"),
     ]
     return {"embeddings": emb, "predictions": preds, "boxes": boxes, "rows": rows}

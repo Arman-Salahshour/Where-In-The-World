@@ -3,7 +3,7 @@ import torch
 
 from g07 import evaluation, sphere
 from g07 import interfaces as I  # noqa: E741
-from g07.models import vmf_head
+from g07.location import vmf_head
 
 OSLO, TOKYO = (59.9, 10.7), (35.7, 139.7)
 
@@ -42,7 +42,7 @@ def test_head_learns_two_clusters_and_beats_the_uniform_density():
     ids = [f"i{n}" for n in range(len(emb))]
     data = I.EmbeddingSet(ids, emb, latlon[:, 0], latlon[:, 1], [""] * len(emb), ["val"] * len(emb))
     preds = vmf_head.VmfPredictor(head, n_samples=20).predict(emb, ids)
-    rows, km = evaluation.evaluate_predictions(data, preds, "A_vmf", "val")
+    rows, km = evaluation.evaluate_predictions(data, preds, "vmf_mixture", "val")
     nll = next(r.value for r in rows if r.metric == "nll")
     assert nll < np.log(4 * np.pi) - 2.0
     assert np.median(km) < 500

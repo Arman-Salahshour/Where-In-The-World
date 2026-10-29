@@ -1,7 +1,7 @@
 import numpy as np
 
 import g07.interfaces as I  # noqa: E741
-import g07.models.placeholder_a as placeholder_a
+import g07.location.knn as knn
 import g07.sphere as sphere
 
 # In this file LLM was used to design the tests.
@@ -100,7 +100,7 @@ def _clustered_embeddings():
 
 def test_placeholder_predicts_the_right_cluster():
     train = _clustered_embeddings()
-    model = placeholder_a.KnnPlaceholder(train, k=10)
+    model = knn.KnnPredictor(train, k=10)
     q = np.zeros((2, 8))
     q[0, 0] = 1.0  # looks like the Norwegian cluster
     q[1, 1] = 1.0  # looks like the Japanese cluster

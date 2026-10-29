@@ -19,8 +19,8 @@ import g07.interfaces as I
 import g07.sphere as sphere
 
 
-class KnnPlaceholder:
-    name = "A_placeholder"
+class KnnPredictor:
+    name = "knn"
 
     def __init__(self, train: I.EmbeddingSet, k: int = 20):
         ok = np.isfinite(train.lat) & np.isfinite(train.lon)
@@ -36,16 +36,21 @@ class KnnPlaceholder:
         x = np.asarray(x, dtype=np.float32)
         return x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12)
 
-    def predict(self, embeddings: np.ndarray, image_ids: Sequence[str]) -> list[I.Prediction]:
+    def predict(
+        self, embeddings: np.ndarray, image_ids: Sequence[str], chunk: int = 1000
+    ) -> list[I.Prediction]:
+        if len(embeddings) != len(image_ids):
+            raise ValueError("embedding and image ID counts differ")
         q = self._normalise(embeddings)
-        sims = q @ self.emb.T
-        top = np.argpartition(-sims, self.k - 1, axis=1)[:, : self.k]
         preds = []
-        for image_id, nn in zip(image_ids, top, strict=True):
-            samples = self.latlon[nn]
-            counts = Counter(c for c in (self.country[i] for i in nn) if c)
-            total = sum(counts.values())
-            probs = {c: n / total for c, n in counts.items()} if total else None
-            point = tuple(sphere.mean_direction(samples))
-            preds.append(I.Prediction(image_id, probs, point, samples))
+        for start in range(0, len(q), chunk):  # blocks of queries keep the matrix small
+            sims = q[start : start + chunk] @ self.emb.T
+            top = np.argpartition(-sims, self.k - 1, axis=1)[:, : self.k]
+            for image_id, nn in zip(image_ids[start : start + chunk], top, strict=True):
+                samples = self.latlon[nn]
+                counts = Counter(c for c in (self.country[i] for i in nn) if c)
+                total = sum(counts.values())
+                probs = {c: n / total for c, n in counts.items()} if total else None
+                point = tuple(sphere.mean_direction(samples))
+                preds.append(I.Prediction(image_id, probs, point, samples))
         return preds
