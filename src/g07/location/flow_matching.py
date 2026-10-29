@@ -1,4 +1,4 @@
-"""Flow matching on the sphere (issue J12): the main model of the location part.
+"""Flow matching on the sphere: the main model of the location part.
 
 Idea. A flow moves every point of an easy distribution (uniform noise on the globe) to a point
 of the distribution we want (where was this image taken). A network learns the velocity of this
@@ -16,6 +16,7 @@ vectors (x, y, z) and torch tensors, the sphere functions with (lat, lon) in deg
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 import torch
@@ -23,6 +24,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from g07 import sphere
+from g07.interfaces import Prediction
 from g07.location.networks import Mlp
 
 TIME_FREQUENCIES = 4
@@ -116,13 +118,65 @@ def fit_flow(
 
 
 @torch.no_grad()
-def sample_flow(net: VelocityNet, cond: np.ndarray, steps: int = 50, seed: int = 0) -> np.ndarray:
+def sample_flow(
+    net: VelocityNet, cond: np.ndarray, steps: int = 50, rng: np.random.Generator | None = None
+) -> np.ndarray:
     """One sample (lat, lon) for every row of cond: start at noise, follow the velocity."""
+    rng = np.random.default_rng() if rng is None else rng
     features = torch.as_tensor(cond, dtype=torch.float32)
-    x = uniform_sphere(len(features), np.random.default_rng(seed))
+    x = uniform_sphere(len(features), rng)
     for i in range(steps):
         xyz = torch.as_tensor(sphere.latlon_to_xyz(x), dtype=torch.float32)
         t = torch.full((len(features), 1), i / steps)
         velocity = net(xyz, t, features).numpy().astype(np.float64)
         x = sphere.exp_map(x, velocity / steps)  # a small step along the velocity
     return x
+
+
+# Predictions
+
+
+def medoid(samples: np.ndarray) -> tuple[float, float]:
+    """The sample with the smalles total distance to all ohter samples, as (lat, lon).
+    It is the best single guess for the error in km, and always a location the flow produces."""
+    distances = sphere.haversine_km(samples[:, None, :], samples[None, :, :])
+    lat, lon = samples[distances.sum(axis=1).argmin()]
+    return float(lat), float(lon)
+
+
+class FlowPredictor:
+    """Predictor contract: n_samples locations per image from the flow, and thei medoid as point.
+
+    There is no mixture, the density of the fow is computed seperately."""
+
+    name = "flow_matching"
+
+    def __init__(
+        self,
+        net: VelocityNet,
+        n_samples: int = 100,
+        steps: int = 50,
+        images_per_batch: int = 200,
+        seed: int = 0,
+    ):
+        self.net = net.cpu().eval()
+        self.n_samples = n_samples
+        self.steps = steps
+        self.images_per_batch = images_per_batch
+        self.rng = np.random.default_rng(seed)
+
+    def predict(self, embeddings: np.ndarray, image_ids: Sequence[str]) -> list[Prediction]:
+        if len(embeddings) != len(image_ids):
+            raise ValueError("embedding and image ID counts differ")
+        predictions = []
+        for start in range(0, len(image_ids), self.images_per_batch):
+            batch = embeddings[start : start + self.images_per_batch]
+            batch_ids = image_ids[start : start + len(batch)]
+            repeated = np.repeat(batch, self.n_samples, axis=0)  # every image n_samples times
+            samples = sample_flow(self.net, repeated, self.steps, self.rng)
+            samples = samples.reshape(len(batch), self.n_samples, 2)
+            for image_id, image_samples in zip(batch_ids, samples, strict=True):
+                predictions.append(
+                    Prediction(image_id, point=medoid(image_samples), samples=image_samples)
+                )
+        return predictions

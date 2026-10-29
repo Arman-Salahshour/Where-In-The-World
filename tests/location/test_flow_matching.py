@@ -6,7 +6,15 @@ import numpy as np
 import torch
 
 from g07 import sphere
-from g07.location.flow_matching import fit_flow, path_sample, sample_flow, uniform_sphere
+from g07.location.flow_matching import (
+    FlowPredictor,
+    VelocityNet,
+    fit_flow,
+    medoid,
+    path_sample,
+    sample_flow,
+    uniform_sphere,
+)
 
 
 def test_training_pairs_follow_the_geodesic():
@@ -38,3 +46,24 @@ def test_flow_learns_where_each_condition_puts_its_samples():
         samples = sample_flow(net, np.tile(np.eye(3)[k], (200, 1)))
         # uniform noise would have a median distance of about 10000 km
         assert np.median(sphere.haversine_km(samples, centres[k])) < 1000
+
+
+def test_predictor_returns_samples_and_a_point_that_is_one_of_them():
+    torch.manual_seed(0)
+    net = VelocityNet(cond_dim=4, hidden=(8,))  # untrained, only the shapes matter here
+    predictor = FlowPredictor(net, n_samples=7, steps=3, images_per_batch=2)
+    embeddings = np.random.default_rng(0).normal(size=(5, 4))
+
+    predictions = predictor.predict(embeddings, [f"img{i}" for i in range(5)])
+
+    assert [p.image_id for p in predictions] == [f"img{i}" for i in range(5)]
+    assert all(p.samples.shape == (7, 2) for p in predictions)
+    assert all(any(np.allclose(p.point, s, atol=1e-4) for s in p.samples) for p in predictions)
+
+
+def test_medoid_ignores_an_outlier():
+    cluster = np.array([[10.0, 10.0], [10.5, 10.2], [9.8, 9.9], [10.1, 10.4]])
+    samples = np.vstack([cluster, [[-40.0, 100.0]]])
+    assert np.allclose(
+        sphere.haversine_km(np.array(medoid(samples)), cluster.mean(axis=0)), 0, atol=100
+    )
