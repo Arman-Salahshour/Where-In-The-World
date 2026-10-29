@@ -142,45 +142,56 @@ def collect_balanced(
             except ValueError:
                 pass  # Signal handlers are only supported in the main thread.
     try:
-        for row in tqdm(candidates[scanned:], desc="OCR candidates"):
-            if all(seen[name] >= limit for name, limit in quotas.items()):
-                stop_reason = "targets_met"
-                break
-            if stop_requested or (deadline is not None and time.monotonic() >= deadline):
-                stop_reason = "interrupted" if stop_requested else "time_limit"
-                break
-            try:
-                image = read_image(row)
-                item, detections = detect_text(
-                    image, reader, str(row["id"]), confidence,
-                    return_detections=True,
-                )
-            except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
-                failures.append({"image_id": str(row["id"]), "error": str(exc)})
-            else:
-                category, overlay_labels = classify_ocr(
-                    detections, item.width, item.height,
-                    vertical_margin=vertical_margin,
-                    horizontal_margin=horizontal_margin,
-                    banner_width=banner_width,
-                )
-                for detection, is_overlay in zip(detections, overlay_labels):
-                    detection["is_metatext"] = is_overlay
-                    detection["region_type"] = (
-                        "metatext" if is_overlay else "scene_text"
+        with tqdm(candidates[scanned:], desc="OCR candidates", unit="img") as progress:
+            progress.set_postfix_str(
+                f"text={seen['text']}/{with_text}, "
+                f"metatext={seen['metatext']}/{with_metatext}, "
+                f"no_text={seen['no_text']}/{without_text}"
+            )
+            for row in progress:
+                if all(seen[name] >= limit for name, limit in quotas.items()):
+                    stop_reason = "targets_met"
+                    break
+                if stop_requested or (deadline is not None and time.monotonic() >= deadline):
+                    stop_reason = "interrupted" if stop_requested else "time_limit"
+                    break
+                try:
+                    image = read_image(row)
+                    item, detections = detect_text(
+                        image, reader, str(row["id"]), confidence,
+                        return_detections=True,
                     )
-                # Box.label remains "text" for compatibility with the shared
-                # interface; OCR region labels are saved in ocr_text.json.
-                seen[category] += 1
-                if quotas[category]:
-                    reservoir_add(
-                        buckets[category], (row, item, detections, category),
-                        seen[category], quotas[category], rng
+                except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
+                    failures.append({"image_id": str(row["id"]), "error": str(exc)})
+                else:
+                    category, overlay_labels = classify_ocr(
+                        detections, item.width, item.height,
+                        vertical_margin=vertical_margin,
+                        horizontal_margin=horizontal_margin,
+                        banner_width=banner_width,
                     )
-            scanned += 1
-            if checkpoint_path is not None and time.monotonic() >= next_checkpoint:
-                persist()
-                next_checkpoint = time.monotonic() + checkpoint_minutes * 60
+                    for detection, is_overlay in zip(detections, overlay_labels):
+                        detection["is_metatext"] = is_overlay
+                        detection["region_type"] = (
+                            "metatext" if is_overlay else "scene_text"
+                        )
+                    # Box.label remains "text" for compatibility with the shared
+                    # interface; OCR region labels are saved in ocr_text.json.
+                    seen[category] += 1
+                    if quotas[category]:
+                        reservoir_add(
+                            buckets[category], (row, item, detections, category),
+                            seen[category], quotas[category], rng
+                        )
+                scanned += 1
+                progress.set_postfix_str(
+                    f"text={seen['text']}/{with_text}, "
+                    f"metatext={seen['metatext']}/{with_metatext}, "
+                    f"no_text={seen['no_text']}/{without_text}"
+                )
+                if checkpoint_path is not None and time.monotonic() >= next_checkpoint:
+                    persist()
+                    next_checkpoint = time.monotonic() + checkpoint_minutes * 60
     finally:
         persist()
         for signum, handler in previous_handlers.items():
