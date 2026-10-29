@@ -1,51 +1,134 @@
-"""No downloads or EasyOCR weights needed for these sampling tests."""
+"""Tests for OCR sampling, overlay classification and resumable runs."""
 
 import importlib.util
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "make_ocr_sample.py"
 
 
 def load_sampler():
+    """Load the command-line sampler as a module."""
     spec = importlib.util.spec_from_file_location("make_ocr_sample", SCRIPT)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class FakeReader:
+    """Produce scene text, corner overlays, or no text based on a pixel flag."""
+
     def readtext(self, image, detail=1):
-        if image[0, 0, 0]:
-            return [([[0, 0], [2, 0], [2, 2], [0, 2]], "SIGN", 0.9)]
+        kind = int(image[0, 0, 0])
+        if kind == 1:
+            return [
+                ([[30, 30], [60, 30], [60, 40], [30, 40]], "ROAD", 0.9)
+            ]
+        if kind == 2:
+            return [
+                ([[90, 1], [99, 1], [99, 7], [90, 7]], "TIME", 0.9)
+            ]
+        if kind == 3:
+            return [
+                ([[30, 30], [60, 30], [60, 40], [30, 40]], "ROAD", 0.9),
+                ([[90, 1], [99, 1], [99, 7], [90, 7]], "TIME", 0.9),
+            ]
         return []
 
 
-def test_quota_and_boxes():
+def read_image(row):
+    """Create a small deterministic image for the fake OCR reader."""
+    return np.full((100, 100, 3), row["kind"], dtype=np.uint8)
+
+
+def test_three_categories_and_saved_regions():
     sampler = load_sampler()
-    # More negatives than positives, so negative reservoir must be trimmed.
-    rows = [{"id": str(i), "text": i % 4 == 0} for i in range(60)]
-
-    def read(row):
-        return np.full((8, 8, 3), int(row["text"]), dtype=np.uint8)
-
-    selected, stats = sampler.collect_balanced(rows, read, FakeReader(), 5, 5, 0.3, 42)
+    rows = [{"id": str(index), "kind": index % 4} for index in range(80)]
+    selected, stats = sampler.collect_balanced(
+        rows, read_image, FakeReader(), 5, 5, 0.3, 42, with_metatext=5
+    )
     assert stats["targets_met"]
-    assert stats["selected_with_text"] == stats["selected_without_text"] == 5
-    assert stats["detected_without_text"] > 5
-    assert len({row["id"] for row, item in selected}) == 10
-    assert all(bool(item.boxes) == row["text"] for row, item in selected)
-    again, _ = sampler.collect_balanced(rows, read, FakeReader(), 5, 5, 0.3, 42)
-    assert [r["id"] for r, _ in selected] == [r["id"] for r, _ in again]
+    assert stats["selected_with_text"] == 5
+    assert stats["selected_with_metatext"] == 5
+    assert stats["selected_without_text"] == 5
+    assert len(selected) == 15
+    assert len({row["id"] for row, *_ in selected}) == 15
+    assert any(
+        category == "text" and {d["region_type"] for d in detections}
+        == {"scene_text", "metatext"}
+        for _, _, detections, category in selected
+    )
+    assert all(
+        detection["text"] and len(detection["xyxy"]) == 4
+        for _, _, detections, _ in selected
+        for detection in detections
+    )
+    again, _ = sampler.collect_balanced(
+        rows, read_image, FakeReader(), 5, 5, 0.3, 42, with_metatext=5
+    )
+    assert [row["id"] for row, *_ in selected] == [
+        row["id"] for row, *_ in again
+    ]
+
+
+def test_edge_intersection_and_banner():
+    sampler = load_sampler()
+    detections = [
+        {"text": "timestamp", "xyxy": [85, 2, 98, 8]},
+        {"text": "road sign", "xyxy": [35, 2, 65, 8]},
+        {"text": "banner", "xyxy": [12, 92, 88, 98]},
+        {"text": "middle", "xyxy": [40, 40, 55, 48]},
+    ]
+    category, flags = sampler.classify_ocr(detections, 100, 100)
+    assert category == "text"
+    assert flags == [True, False, True, False]
+    assert sampler.classify_ocr([], 100, 100) == ("no_text", [])
+    assert sampler.classify_ocr(detections[:1], 100, 100)[0] == "metatext"
+
+
+def test_resume_matches_uninterrupted_run(tmp_path):
+    sampler = load_sampler()
+    rows = [{"id": str(index), "kind": index % 4} for index in range(100)]
+    key = {"dataset": "synthetic", "version": 2}
+    reference, _ = sampler.collect_balanced(
+        rows, read_image, FakeReader(), 40, 40, 0.3, 42,
+        with_metatext=40,
+    )
+    checkpoint_path = tmp_path / "checkpoint.pkl"
+    calls = {"count": 0}
+
+    def interrupted_read(row):
+        calls["count"] += 1
+        if calls["count"] == 31:
+            raise KeyboardInterrupt()
+        return read_image(row)
+
+    with pytest.raises(KeyboardInterrupt):
+        sampler.collect_balanced(
+            rows, interrupted_read, FakeReader(), 40, 40, 0.3, 42,
+            with_metatext=40, checkpoint_path=checkpoint_path,
+            checkpoint_key=key,
+        )
+    assert checkpoint_path.exists()
+    resumed, stats = sampler.collect_balanced(
+        rows, read_image, FakeReader(), 40, 40, 0.3, 42,
+        with_metatext=40, checkpoint_path=checkpoint_path,
+        checkpoint_key=key, resume=True,
+    )
+    assert stats["candidates_examined"] == 100
+    assert [row["id"] for row, *_ in resumed] == [
+        row["id"] for row, *_ in reference
+    ]
 
 
 def test_exhausted_pool():
     sampler = load_sampler()
-    rows = [{"id": str(i), "text": False} for i in range(6)]
+    rows = [{"id": str(index), "kind": 0} for index in range(6)]
     selected, stats = sampler.collect_balanced(
-        rows, lambda _: np.zeros((8, 8, 3), dtype=np.uint8), FakeReader(), 2, 3, 0.3, 42
+        rows, read_image, FakeReader(), 2, 3, 0.3, 42,
     )
     assert not stats["targets_met"]
     assert stats["selected_with_text"] == 0
