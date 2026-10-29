@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import pickle
+import resource
 import signal
 import time
 import zipfile
@@ -58,6 +59,78 @@ def save_checkpoint(path, state):
         temporary.unlink(missing_ok=True)
 
 
+def peak_ram_gb():
+    """
+    Input:
+        None: Reads resource usage for the current process.
+    Output:
+        peak_gb: Peak resident memory in gigabytes on Linux.
+    """
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 ** 2)
+
+
+def gpu_memory_gb():
+    """
+    Input:
+        None: Reads PyTorch CUDA allocation statistics if available.
+    Output:
+        memory: Peak allocated and reserved GPU memory in gigabytes.
+    """
+    try:
+        import torch
+
+        if torch.cuda.is_available() and torch.cuda.is_initialized():
+            return {
+                "peak_allocated_gb": round(
+                    torch.cuda.max_memory_allocated() / (1024 ** 3), 4
+                ),
+                "peak_reserved_gb": round(
+                    torch.cuda.max_memory_reserved() / (1024 ** 3), 4
+                ),
+            }
+    except (ImportError, RuntimeError):
+        pass
+    return {"peak_allocated_gb": None, "peak_reserved_gb": None}
+
+
+def performance_summary(metrics, seen, scanned):
+    """
+    Input:
+        metrics: Cumulative scan timings and event counts.
+        seen: Detection counts for each OCR category.
+        scanned: Total candidate count including failures.
+    Output:
+        result: JSON-serializable performance measurements.
+    """
+    processed = sum(seen.values())
+    measured_scanned = metrics["profiled_scanned"]
+    scan_seconds = metrics["scan_seconds"]
+    ocr_count = metrics["ocr_count"]
+    return {
+        "scan_seconds": round(scan_seconds, 3),
+        "profiled_candidates_examined": measured_scanned,
+        "throughput_images_per_second": round(
+            measured_scanned / scan_seconds, 4
+        ) if scan_seconds > 0 else None,
+        "mean_image_load_seconds": round(
+            metrics["load_seconds"] / metrics["load_count"], 6
+        ) if metrics["load_count"] else None,
+        "mean_ocr_seconds": round(
+            metrics["ocr_seconds"] / ocr_count, 6
+        ) if ocr_count else None,
+        "total_image_load_seconds": round(metrics["load_seconds"], 3),
+        "total_ocr_seconds": round(metrics["ocr_seconds"], 3),
+        "checkpoint_seconds": round(metrics["checkpoint_seconds"], 3),
+        "checkpoint_count": metrics["checkpoint_count"],
+        "peak_ram_gb": round(peak_ram_gb(), 4),
+        "gpu_memory": gpu_memory_gb(),
+        "category_rates": {
+            category: round(count / processed, 6) if processed else None
+            for category, count in seen.items()
+        },
+    }
+
+
 def collect_balanced(
     candidates, read_image, reader, with_text, without_text, confidence, seed,
     checkpoint_path=None, checkpoint_minutes=10, max_hours=None, resume=False,
@@ -96,6 +169,16 @@ def collect_balanced(
     seen = {name: 0 for name in quotas}
     failures = []
     scanned = 0
+    metrics = {
+        "scan_seconds": 0.0,
+        "profiled_scanned": 0,
+        "load_seconds": 0.0,
+        "load_count": 0,
+        "ocr_seconds": 0.0,
+        "ocr_count": 0,
+        "checkpoint_seconds": 0.0,
+        "checkpoint_count": 0,
+    }
     if resume:
         if not checkpoint_path.is_file():
             raise FileNotFoundError(f"No checkpoint found: {checkpoint_path}")
@@ -108,6 +191,8 @@ def collect_balanced(
         buckets = state["buckets"]
         seen = state["seen"]
         failures = state["failures"]
+        # Older checkpoints have no performance fields; preserve their sampling state.
+        metrics.update(state.get("performance_metrics", {}))
         rng.bit_generator.state = state["rng_state"]
         if scanned > len(candidates):
             raise ValueError("Checkpoint position exceeds the candidate pool")
@@ -124,6 +209,9 @@ def collect_balanced(
 
     def persist():
         if checkpoint_path is not None:
+            checkpoint_started = time.monotonic()
+            # Count the write before serializing; its duration is recorded afterward.
+            metrics["checkpoint_count"] += 1
             save_checkpoint(checkpoint_path, {
                 "version": 2,
                 "key": checkpoint_key,
@@ -132,7 +220,9 @@ def collect_balanced(
                 "seen": seen,
                 "failures": failures,
                 "rng_state": rng.bit_generator.state,
+                "performance_metrics": metrics,
             })
+            metrics["checkpoint_seconds"] += time.monotonic() - checkpoint_started
 
     previous_handlers = {}
     for signum in (signal.SIGINT, signal.SIGTERM):
@@ -155,12 +245,20 @@ def collect_balanced(
                 if stop_requested or (deadline is not None and time.monotonic() >= deadline):
                     stop_reason = "interrupted" if stop_requested else "time_limit"
                     break
+                load_started = time.monotonic()
                 try:
                     image = read_image(row)
-                    item, detections = detect_text(
-                        image, reader, str(row["id"]), confidence,
-                        return_detections=True,
-                    )
+                    metrics["load_seconds"] += time.monotonic() - load_started
+                    metrics["load_count"] += 1
+                    ocr_started = time.monotonic()
+                    try:
+                        item, detections = detect_text(
+                            image, reader, str(row["id"]), confidence,
+                            return_detections=True,
+                        )
+                    finally:
+                        metrics["ocr_seconds"] += time.monotonic() - ocr_started
+                        metrics["ocr_count"] += 1
                 except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
                     failures.append({"image_id": str(row["id"]), "error": str(exc)})
                 else:
@@ -184,6 +282,7 @@ def collect_balanced(
                             seen[category], quotas[category], rng
                         )
                 scanned += 1
+                metrics["profiled_scanned"] += 1
                 progress.set_postfix_str(
                     f"text={seen['text']}/{with_text}, "
                     f"metatext={seen['metatext']}/{with_metatext}, "
@@ -193,6 +292,7 @@ def collect_balanced(
                     persist()
                     next_checkpoint = time.monotonic() + checkpoint_minutes * 60
     finally:
+        metrics["scan_seconds"] += time.monotonic() - started
         persist()
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
@@ -221,11 +321,13 @@ def collect_balanced(
         "targets_met": targets_met,
         "stop_reason": stop_reason,
         "can_resume": not targets_met and scanned < len(candidates),
+        "performance": performance_summary(metrics, seen, scanned),
     }
 
 
 
 def main():
+    main_started = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--with-text", type=int, required=True)
     parser.add_argument("--without-text", type=int, required=True)
@@ -348,7 +450,9 @@ def main():
             "confidence": args.confidence,
             "seed": args.seed,
         }
+        reader_started = time.monotonic()
         reader = easyocr.Reader(["en"], gpu=args.gpu)
+        reader_seconds = time.monotonic() - reader_started
         selected, stats = collect_balanced(
             candidates, read_image, reader, args.with_text, args.without_text,
             args.confidence, args.seed, checkpoint_path=checkpoint_path,
@@ -363,13 +467,16 @@ def main():
         image_dir = C.OSV5M / "images" / args.output_name / args.split
         out_dir.mkdir(parents=True, exist_ok=True)
         image_dir.mkdir(parents=True, exist_ok=True)
+        for category_name in ("text", "metatext", "no_text"):
+            (image_dir / category_name).mkdir(parents=True, exist_ok=True)
+        export_started = time.monotonic()
         output_rows = []
         boxes = []
         ocr_records = []
         for row, item, detections, category in tqdm(
             selected, desc="Save selected images"
         ):
-            target = image_dir / f"{row['id']}.jpg"
+            target = image_dir / category / f"{row['id']}.jpg"
             target.write_bytes(read_bytes(row))
             record = dict(row)
             record["split"] = args.split
@@ -404,12 +511,22 @@ def main():
         (out_dir / "ocr_text.json").write_text(
             json.dumps(ocr_records, indent=2, ensure_ascii=False), encoding="utf-8"
         )
+        export_seconds = time.monotonic() - export_started
+        stats["performance"].update({
+            "ocr_reader_initialization_seconds": round(reader_seconds, 3),
+            "export_seconds": round(export_seconds, 3),
+            "peak_ram_gb": round(peak_ram_gb(), 4),
+            "gpu_memory": gpu_memory_gb(),
+        })
         stats.update({"split": args.split, "source": args.source, "shards": args.shards,
                       "seed": args.seed, "confidence_threshold": args.confidence,
                       "vertical_margin": args.vertical_margin,
                       "horizontal_margin": args.horizontal_margin,
                       "banner_width": args.banner_width,
                       "candidate_pool_size": len(candidates)})
+        stats["performance"]["invocation_elapsed_seconds"] = round(
+            time.monotonic() - main_started, 3
+        )
         (out_dir / "stats.json").write_text(json.dumps(stats, indent=2))
         print(json.dumps(stats, indent=2))
         print("->", out_dir)
