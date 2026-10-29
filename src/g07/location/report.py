@@ -122,6 +122,35 @@ def plot_median_vs_data(log: pd.DataFrame, path: Path) -> None:
     plt.close(fig)
 
 
+def plot_error_curves(selected: pd.DataFrame, path: Path) -> bool:
+    """Share of images with an error below x km, for the newest run of every model.
+    Reads the per-image errors that run_baselines saves next to its results. Returns False if
+    no run has them."""
+    newest = selected.drop_duplicates("model", keep="last")
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), sharey=True)
+    found = False
+    for ax, split in zip(axes, ("val", "test"), strict=True):
+        for _, run in newest.iterrows():
+            file = Path(run["out_dir"]) / f"{run['model']}_{split}_errors_km.npy"
+            if not file.exists():
+                continue
+            errors = np.sort(np.load(file))
+            ax.plot(errors, np.arange(1, len(errors) + 1) / len(errors), label=run["model"])
+            found = True
+        ax.axhline(0.5, color="gray", linestyle=":", linewidth=1)
+        ax.set_xscale("log")
+        ax.set_xlabel("error in km")
+        ax.set_title(split)
+        ax.grid(alpha=0.3)
+    axes[0].set_ylabel("share of images with error below x")
+    if found:
+        axes[0].legend()
+        fig.tight_layout()
+        fig.savefig(path, dpi=140)
+    plt.close(fig)
+    return found
+
+
 def build_report(
     runs_path: str | Path = RUNS_PATH, out_dir: str | Path | None = None, data: str | None = None
 ) -> Path:
@@ -149,4 +178,5 @@ def build_report(
     (out_dir / "report.md").write_text("\n".join(text) + "\n")
     plot_nll(density, out_dir / "nll_test.png")
     plot_median_vs_data(log, out_dir / "median_km_vs_data.png")
+    plot_error_curves(selected, out_dir / "error_curves.png")
     return out_dir

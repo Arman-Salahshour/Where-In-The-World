@@ -167,6 +167,8 @@ def score(data: EmbeddingSet, predictors: list, out: Path) -> tuple[list, dict]:
             save_predictions(predictions, out / f"{predictor.name}_{split}_predictions.json")
             scored, distances = evaluate_predictions(subset, predictions, predictor.name, split)
             rows.extend(scored)
+            if len(distances):
+                np.save(out / f"{predictor.name}_{split}_errors_km.npy", distances)
             if len(distances) and predictor.name == "coordinate_mlp":
                 errors[split] = distances
     return rows, errors
