@@ -134,7 +134,7 @@ def performance_summary(metrics, seen, scanned):
 def collect_balanced(
     candidates, read_image, reader, with_text, without_text, confidence, seed,
     checkpoint_path=None, checkpoint_minutes=10, max_hours=None, resume=False,
-    checkpoint_key=None,
+    checkpoint_key=None, allow_quota_increase=False,
     vertical_margin=DEFAULT_VERTICAL_MARGIN,
     horizontal_margin=DEFAULT_HORIZONTAL_MARGIN,
     banner_width=DEFAULT_BANNER_WIDTH,
@@ -153,6 +153,7 @@ def collect_balanced(
         max_hours: optional maximum scanning runtime per invocation
         resume: restore saved sampling state when True
         checkpoint_key: identity of this run's input data and configuration
+        allow_quota_increase: allow larger quotas on resume, keeping saved samples
         vertical_margin: top/bottom metatext zone fraction
         horizontal_margin: left/right metatext zone fraction
         banner_width: minimum width fraction for top/bottom banners
@@ -167,6 +168,7 @@ def collect_balanced(
     seen = {name: 0 for name in quotas}
     failures = []
     scanned = 0
+    quotas_increased = False
     metrics = {
         "scan_seconds": 0.0,
         "profiled_scanned": 0,
@@ -183,8 +185,33 @@ def collect_balanced(
         # Checkpoints are local pickle files: never load one from an untrusted source.
         with checkpoint_path.open("rb") as handle:
             state = pickle.load(handle)
-        if state.get("version") != 3 or state.get("key") != checkpoint_key:
+        stored_key = state.get("key")
+        if state.get("version") != 3 or not isinstance(stored_key, dict):
+            raise ValueError("Unsupported checkpoint format")
+        quota_names = ("with_text", "without_text")
+        stable_key = {key: value for key, value in checkpoint_key.items()
+                      if key not in quota_names}
+        stored_stable_key = {key: value for key, value in stored_key.items()
+                             if key not in quota_names}
+        if stable_key != stored_stable_key:
             raise ValueError("Checkpoint does not match this dataset or run settings")
+        previous_quotas = {name: stored_key[name] for name in quota_names}
+        requested_quotas = {name: checkpoint_key[name] for name in quota_names}
+        if any(requested_quotas[name] < previous_quotas[name]
+               for name in quota_names):
+            raise ValueError("Quota decreases are not supported on resume")
+        quotas_increased = any(requested_quotas[name] > previous_quotas[name]
+                               for name in quota_names)
+        if quotas_increased and not allow_quota_increase:
+            raise ValueError(
+                "Increasing quotas requires --allow-quota-increase with --resume"
+            )
+        if quotas_increased:
+            print(
+                "WARNING: Expanding existing reservoirs without replaying earlier "
+                "OCR candidates. The resulting enlarged sample is not a uniform "
+                "reservoir sample of all previously scanned candidates."
+            )
         scanned = state["scanned"]
         buckets = state["buckets"]
         seen = state["seen"]
@@ -316,7 +343,8 @@ def collect_balanced(
         "failed": failures,
         "targets_met": targets_met,
         "stop_reason": stop_reason,
-        "can_resume": not targets_met and scanned < len(candidates),
+        "can_resume": scanned < len(candidates),
+        "quota_increased_on_resume": bool(resume and quotas_increased),
         "performance": performance_summary(metrics, seen, scanned),
     }
 
@@ -435,11 +463,16 @@ def main():
                         help="Save restart-safe progress at this interval (default: 10)")
     parser.add_argument("--resume", action="store_true",
                         help="Continue from a previously saved checkpoint")
+    parser.add_argument("--allow-quota-increase", action="store_true",
+                        help="Permit larger category quotas on resume; earlier discarded "
+                             "OCR candidates are not replayed")
     parser.add_argument("--download-images", action="store_true",
                         help="Copy selected images after saving annotations (default: off)")
     parser.add_argument("--export-images-only", action="store_true",
                         help="Copy selected images using existing splits.parquet; skip OCR")
     args = parser.parse_args()
+    if args.allow_quota_increase and not args.resume:
+        parser.error("--allow-quota-increase requires --resume")
     if not args.export_images_only and (args.with_text is None or args.without_text is None):
         parser.error("--with-text and --without-text are required for OCR scanning")
     if not args.export_images_only and (min(args.with_text, args.without_text) < 0
@@ -547,6 +580,7 @@ def main():
             args.confidence, args.seed, checkpoint_path=checkpoint_path,
             checkpoint_minutes=args.checkpoint_minutes, max_hours=args.max_hours,
             resume=args.resume, checkpoint_key=checkpoint_key,
+            allow_quota_increase=args.allow_quota_increase,
             vertical_margin=args.vertical_margin,
             horizontal_margin=args.horizontal_margin,
             banner_width=args.banner_width,
