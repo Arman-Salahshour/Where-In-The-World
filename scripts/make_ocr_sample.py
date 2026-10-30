@@ -9,11 +9,13 @@ import resource
 import signal
 import time
 import zipfile
+from urllib.request import urlretrieve
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from PIL import Image
+from scipy.spatial import cKDTree
 from tqdm import tqdm
 
 import g07.constants as C
@@ -25,6 +27,120 @@ from g07.ocr import (
     detect_text,
 )
 
+
+
+EARTH_RADIUS_KM = 6371.0088
+
+
+def coordinates_to_xyz(coordinates):
+    """
+    Input:
+        coordinates: N-by-2 array of latitude/longitude in degrees.
+    Output:
+        xyz: N-by-3 array of points on the unit sphere.
+    """
+    latitude = np.deg2rad(coordinates[:, 0])
+    longitude = np.deg2rad(coordinates[:, 1])
+    cos_latitude = np.cos(latitude)
+    return np.column_stack((
+        cos_latitude * np.cos(longitude),
+        cos_latitude * np.sin(longitude),
+        np.sin(latitude),
+    ))
+
+
+def label_urban_candidates(frame, min_population, max_distance_km, cities_path):
+    """
+    Input:
+        frame: Candidate metadata with latitude and longitude columns.
+        min_population: Minimum population of a nearby city.
+        max_distance_km: Maximum great-circle distance to a city center.
+        cities_path: Local GeoNames cities15000.txt file (downloaded if missing).
+    Output:
+        result: Copy of frame with a boolean urban_candidate column.
+    """
+    if not {"latitude", "longitude"}.issubset(frame.columns):
+        raise ValueError("Urban sampling needs latitude/longitude metadata")
+    if not cities_path.is_file():
+        cities_path.parent.mkdir(parents=True, exist_ok=True)
+        archive = cities_path.with_suffix(".zip")
+        url = "https://download.geonames.org/export/dump/cities15000.zip"
+        print(f"Downloading GeoNames city data: {url}")
+        urlretrieve(url, archive)
+        with zipfile.ZipFile(archive) as source:
+            with source.open("cities15000.txt") as handle:
+                cities_path.write_bytes(handle.read())
+
+    cities = pd.read_csv(
+        cities_path,
+        sep="\t",
+        header=None,
+        usecols=[4, 5, 14],
+        names=["latitude", "longitude", "population"],
+    )
+    cities = cities[cities["population"] >= min_population]
+    if cities.empty:
+        raise ValueError("No GeoNames cities meet --min-city-population")
+
+    city_xyz = coordinates_to_xyz(
+        cities[["latitude", "longitude"]].to_numpy(dtype=np.float64)
+    )
+    image_coords = frame[["latitude", "longitude"]].to_numpy(dtype=np.float64)
+    valid = np.isfinite(image_coords).all(axis=1)
+    valid &= np.abs(np.nan_to_num(image_coords[:, 0])) <= 90
+    valid &= np.abs(np.nan_to_num(image_coords[:, 1])) <= 180
+    is_urban = np.zeros(len(frame), dtype=bool)
+    tree = cKDTree(city_xyz)
+    angular_radius = min(max_distance_km / EARTH_RADIUS_KM, np.pi)
+    chord_radius = 2 * np.sin(angular_radius / 2)
+    for indices in np.array_split(np.flatnonzero(valid),
+                                  max(1, int(np.ceil(valid.sum() / 200_000)))):
+        if len(indices) == 0:
+            continue
+        distances, _ = tree.query(
+            coordinates_to_xyz(image_coords[indices]),
+            k=1,
+            distance_upper_bound=chord_radius,
+            workers=-1,
+        )
+        is_urban[indices] = np.isfinite(distances)
+    result = frame.copy()
+    result["urban_candidate"] = is_urban
+    return result
+
+
+def mix_urban_candidates(frame, urban_fraction, seed):
+    """
+    Input:
+        frame: Candidate metadata with urban_candidate classification.
+        urban_fraction: Desired fraction of OCR attempts from urban candidates.
+        seed: Seed for deterministic source ordering and interleaving.
+    Output:
+        result: Reordered candidates, never duplicated or dropped.
+    """
+    urban = frame[frame["urban_candidate"]].sample(
+        frac=1, random_state=seed
+    )
+    other = frame[~frame["urban_candidate"]].sample(
+        frac=1, random_state=seed + 1
+    )
+    rng = np.random.default_rng(seed)
+    urban_indices = urban.index.to_numpy()
+    other_indices = other.index.to_numpy()
+    urban_pos = 0
+    other_pos = 0
+    ordering = []
+    while urban_pos < len(urban_indices) or other_pos < len(other_indices):
+        choose_urban = rng.random() < urban_fraction
+        if (choose_urban and urban_pos < len(urban_indices)) or (
+            other_pos >= len(other_indices)
+        ):
+            ordering.append(urban_indices[urban_pos])
+            urban_pos += 1
+        else:
+            ordering.append(other_indices[other_pos])
+            other_pos += 1
+    return frame.loc[ordering]
 
 
 def reservoir_add(bucket, entry, seen, limit, rng):
@@ -164,6 +280,7 @@ def collect_balanced(
     seen = {name: 0 for name in quotas}
     failures = []
     scanned = 0
+    scanned_urban = 0
     quotas_increased = False
     metrics = {
         "scan_seconds": 0.0,
@@ -209,6 +326,7 @@ def collect_balanced(
                 "reservoir sample of all previously scanned candidates."
             )
         scanned = state["scanned"]
+        scanned_urban = state.get("scanned_urban", 0)
         buckets = state["buckets"]
         seen = state["seen"]
         failures = state["failures"]
@@ -237,6 +355,7 @@ def collect_balanced(
                 "version": 3,
                 "key": checkpoint_key,
                 "scanned": scanned,
+                "scanned_urban": scanned_urban,
                 "buckets": buckets,
                 "seen": seen,
                 "failures": failures,
@@ -304,6 +423,7 @@ def collect_balanced(
                             seen[category], quotas[category], rng
                         )
                 scanned += 1
+                scanned_urban += int(row.get("urban_candidate", False))
                 metrics["profiled_scanned"] += 1
                 progress.set_postfix_str(
                     f"text={seen['text']}/{with_text}, "
@@ -325,8 +445,19 @@ def collect_balanced(
     # Shuffle a copy with a separate RNG so saving output never changes resume state.
     shuffle_rng = np.random.default_rng(seed)
     shuffle_rng.shuffle(selected)
+    selected_urban = sum(
+        bool(row.get("urban_candidate", False)) for row, _, _, _ in selected
+    )
     return selected, {
         "candidates_examined": scanned,
+        "urban_candidates_examined": scanned_urban,
+        "other_candidates_examined": scanned - scanned_urban,
+        "urban_fraction_examined": round(scanned_urban / scanned, 6) if scanned else None,
+        "selected_urban": selected_urban,
+        "selected_other": len(selected) - selected_urban,
+        "selected_urban_fraction": (
+            round(selected_urban / len(selected), 6) if selected else None
+        ),
         "images_ocr_processed": sum(seen.values()),
         "detected_with_text": seen["text"],
         "detected_without_text": seen["no_text"],
@@ -445,6 +576,13 @@ def main():
     parser.add_argument("--confidence", type=float, default=0.3)
     parser.add_argument("--vertical-margin", type=float, default=0.10,
                         help="Top/bottom edge fraction for metatext (default: 0.10)")
+    parser.add_argument("--urban-fraction", type=float, default=0.0,
+                        help="Fraction of OCR candidates to draw from urban locations "
+                             "(default: 0, original uniform sampling)")
+    parser.add_argument("--min-city-population", type=int, default=100_000)
+    parser.add_argument("--max-city-distance-km", type=float, default=5.0)
+    parser.add_argument("--cities-path", type=Path,
+                        default=C.INPUT_DIR / "geonames" / "cities15000.txt")
     parser.add_argument("--gpu", action="store_true", help="Use GPU for EasyOCR if available")
     parser.add_argument("--output-name", default="ocr_balanced",
                         help="Subfolder name under output/ and input/osv5m/images/")
@@ -469,6 +607,12 @@ def main():
     if not args.export_images_only and (min(args.with_text, args.without_text) < 0
             or not (args.with_text + args.without_text)):
         parser.error("quotas must be nonnegative, with at least one positive")
+    if not 0 <= args.urban_fraction <= 1:
+        parser.error("--urban-fraction must be in [0, 1]")
+    if args.min_city_population < 15_000:
+        parser.error("--min-city-population must be >= 15000 for cities15000")
+    if args.max_city_distance_km < 0:
+        parser.error("--max-city-distance-km must be nonnegative")
     if not 0 <= args.confidence <= 1:
         parser.error("--confidence must be in [0, 1]")
     if not 0 <= args.vertical_margin < 0.5:
@@ -524,8 +668,22 @@ def main():
 
         if frame.empty:
             parser.error("No eligible candidates")
-        # Identical seeded pandas randomization as the shared sampling pipeline.
-        frame = frame.sample(frac=1, random_state=args.seed)
+        if args.urban_fraction > 0:
+            frame = label_urban_candidates(
+                frame,
+                min_population=args.min_city_population,
+                max_distance_km=args.max_city_distance_km,
+                cities_path=args.cities_path,
+            )
+            print(
+                "Candidate pool: "
+                f"{int(frame['urban_candidate'].sum()):,} urban / "
+                f"{int((~frame['urban_candidate']).sum()):,} other"
+            )
+            frame = mix_urban_candidates(frame, args.urban_fraction, args.seed)
+        else:
+            # Preserve the original sample order when urban sampling is disabled.
+            frame = frame.sample(frac=1, random_state=args.seed)
         candidates = frame.to_dict("records")
         from io import BytesIO
 
@@ -556,6 +714,11 @@ def main():
             "vertical_margin": args.vertical_margin,
             "confidence": args.confidence,
             "seed": args.seed,
+            "urban_fraction": args.urban_fraction,
+            "min_city_population": args.min_city_population if args.urban_fraction else None,
+            "max_city_distance_km": (
+                args.max_city_distance_km if args.urban_fraction else None
+            ),
         }
         reader_started = time.monotonic()
         reader = easyocr.Reader(["en"], gpu=args.gpu)
@@ -627,7 +790,12 @@ def main():
         stats.update({"split": args.split, "source": args.source, "shards": args.shards,
                       "seed": args.seed, "confidence_threshold": args.confidence,
                       "vertical_margin": args.vertical_margin,
-                      "candidate_pool_size": len(candidates)})
+                      "candidate_pool_size": len(candidates),
+                      "urban_sampling": {
+                          "requested_fraction": args.urban_fraction,
+                          "min_city_population": args.min_city_population,
+                          "max_city_distance_km": args.max_city_distance_km,
+                      }})
         stats["performance"]["invocation_elapsed_seconds"] = round(
             time.monotonic() - main_started, 3
         )
