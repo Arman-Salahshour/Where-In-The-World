@@ -150,7 +150,8 @@ notebook 10 is the A8 annotation (100 images) and the agreement with the maps.
 from g07.data.osv5m import load_splits, make_loader
 from g07.explain import deletion_insertion, load_classifier, random_baseline, saliency
 
-model = load_classifier()  # frozen GeoCLIP + country head, eval mode
+# frozen GeoCLIP + country head, eval mode
+model = load_classifier()  
 # small batches, the backward pass through ViT-L needs a lot of memory
 images, ids = next(iter(make_loader(load_splits(), "test", batch_size=8)))
 
