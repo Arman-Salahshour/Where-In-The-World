@@ -30,7 +30,17 @@ import numpy as np
 PathLike = str | Path
 
 SPLITS = ("train", "val", "test")
-BOX_LABELS = ("text", "sign", "license_plate", "road_marking", "pole", "vegetation")  # examples
+# car_meta: the recording car itself (hood, roof, camera mount), a known shortcut
+BOX_LABELS = (
+    "text",
+    "sign",
+    "license_plate",
+    "road_marking",
+    "pole",
+    "vegetation",
+    "bollard",
+    "car_meta",
+)
 
 _EPS = 1e-4
 
