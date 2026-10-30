@@ -287,10 +287,9 @@ def collect_balanced(
                     failures.append({"image_id": str(row["id"]), "error": str(exc)})
                 else:
                     _, overlay_labels = classify_ocr(
-                        detections, item.width, item.height,
+                        detections,
+                        item.height,
                         vertical_margin=vertical_margin,
-                        horizontal_margin=horizontal_margin,
-                        banner_width=banner_width,
                     )
                     for detection, is_overlay in zip(detections, overlay_labels):
                         detection["is_metatext"] = is_overlay

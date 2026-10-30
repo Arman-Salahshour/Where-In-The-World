@@ -75,46 +75,37 @@ DEFAULT_HORIZONTAL_MARGIN = 0.20
 DEFAULT_BANNER_WIDTH = 0.75
 
 
+
 def classify_ocr(
-    detections, image_width, image_height,
+    detections,
+    image_height,
     vertical_margin=DEFAULT_VERTICAL_MARGIN,
-    horizontal_margin=DEFAULT_HORIZONTAL_MARGIN,
-    banner_width=DEFAULT_BANNER_WIDTH,
 ):
     """
     Input:
-        detections: OCR records with text and xyxy bounding boxes
-        image_width: width of the image in pixels
-        image_height: height of the image in pixels
-        vertical_margin: fraction occupied by each top/bottom edge zone
-        horizontal_margin: fraction occupied by each left/right edge zone
-        banner_width: minimum fraction of image width for edge banners
+        detections: OCR records with bounding boxes
+        image_width: Width of the image in pixels
+        image_height: Height of the image in pixels
+        vertical_margin: Fraction of image height for top/bottom zones
     Output:
-        return_value: image category and metatext flag for each OCR region
+        return_value: Image category and metatext flags
     """
     if not detections:
         return "no_text", []
 
     overlay_flags = []
+
     for detection in detections:
         x0, y0, x1, y1 = detection["xyxy"]
-        touches_vertical_edge = (
+
+        is_metatext = (
             y0 <= vertical_margin * image_height
             or y1 >= (1 - vertical_margin) * image_height
         )
-        touches_horizontal_edge = (
-            x0 <= horizontal_margin * image_width
-            or x1 >= (1 - horizontal_margin) * image_width
-        )
-        is_wide_banner = (x1 - x0) >= banner_width * image_width
-        overlay_flags.append(
-            bool(touches_vertical_edge and (
-                touches_horizontal_edge or is_wide_banner
-            ))
-        )
 
-    # Retain mixed images in the scene-text category. Region-level labels
-    # and has_metatext remain available for subsequent filtering.
+        overlay_flags.append(bool(is_metatext))
+
     if all(overlay_flags):
         return "metatext", overlay_flags
+
     return "text", overlay_flags
