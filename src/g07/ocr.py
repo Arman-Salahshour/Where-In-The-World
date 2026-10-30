@@ -5,7 +5,7 @@ import numpy as np
 from g07.interfaces import Box, ImageBoxes, clip_box
 
 
-def detect_text(image, reader, image_id, min_confidence=0.3, return_detections=False):
+def detect_text(image, reader, image_id, min_confidence=0.2, return_detections=False):
     """
     Input:
         image: RGB NumPy array with shape (height, width, 3)
@@ -71,7 +71,6 @@ def detection_fraction(items):
 # A text box touching both an outer horizontal and vertical margin is
 # considered an overlay. Very wide boxes along the top/bottom also qualify.
 DEFAULT_VERTICAL_MARGIN = 0.10
-DEFAULT_HORIZONTAL_MARGIN = 0.20
 DEFAULT_BANNER_WIDTH = 0.75
 
 
