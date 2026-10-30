@@ -6,11 +6,14 @@ import json
 import os
 import pickle
 import resource
+import sqlite3
 import signal
 import time
 import zipfile
-from urllib.request import urlretrieve
+from collections import OrderedDict
+from io import BytesIO
 from pathlib import Path
+from urllib.request import urlretrieve
 
 import numpy as np
 import pandas as pd
@@ -31,6 +34,404 @@ from g07.ocr import (
 
 EARTH_RADIUS_KM = 6371.0088
 
+
+
+class BoundedShardReader:
+    """Keep a bounded number of ZIP archives and their indexes open."""
+
+    def __init__(self, split, max_open=2):
+        self.split = split
+        self.max_open = max_open
+        self.cache = OrderedDict()
+
+    def read(self, shard, image_id):
+        shard = str(shard)
+        if shard in self.cache:
+            zf, names = self.cache.pop(shard)
+        else:
+            zf, names = list_shard(self.split, shard)
+        self.cache[shard] = (zf, names)
+        while len(self.cache) > self.max_open:
+            _, (old_zip, _) = self.cache.popitem(last=False)
+            old_zip.close()
+        member = names.get(str(image_id))
+        if member is None:
+            raise FileNotFoundError(f"Image {image_id} missing from shard {shard}")
+        return zf.read(member)
+
+    def close(self):
+        for zf, _ in self.cache.values():
+            zf.close()
+        self.cache.clear()
+
+
+def make_output_record(row, item, detections, category, args, image_dir):
+    """Build the original per-image metadata record without changing its schema."""
+    record = dict(row)
+    if args.source == "sample":
+        record["source_image_path"] = str(row["image_path"])
+    record["split"] = args.split
+    record["image_path"] = str(
+        (image_dir / category / f"{row['id']}.jpg").relative_to(C.OSV5M)
+    )
+    record["has_text"] = bool(item.boxes)
+    record["text_category"] = category
+    record["metatext_only"] = bool(detections) and all(
+        detection["is_metatext"] for detection in detections
+    )
+    record["has_scene_text"] = any(not d["is_metatext"] for d in detections)
+    record["has_metatext"] = any(d["is_metatext"] for d in detections)
+    record["ocr_text"] = " ".join(d["text"] for d in detections)
+    record["n_text_boxes"] = len(item.boxes)
+    record["n_scene_text_boxes"] = sum(not d["is_metatext"] for d in detections)
+    record["n_metatext_boxes"] = sum(d["is_metatext"] for d in detections)
+    return record
+
+
+class DiskReservoir:
+    """SQLite-backed uniform reservoirs with transactionally saved scan position."""
+
+    def __init__(self, path, key, quotas, seed, resume, allow_quota_increase):
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and not resume:
+            raise FileExistsError(
+                f"Sampling database already exists: {path}; use --resume or a new output name"
+            )
+        if resume and not path.exists():
+            raise FileNotFoundError(f"No sampling database found: {path}")
+        self.conn = sqlite3.connect(path)
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=FULL")
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, payload BLOB NOT NULL)"
+        )
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS selected ("
+            "category TEXT NOT NULL, slot INTEGER NOT NULL, payload BLOB NOT NULL, "
+            "PRIMARY KEY (category, slot))"
+        )
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS failures ("
+            "candidate_index INTEGER PRIMARY KEY, image_id TEXT, error TEXT)"
+        )
+        self.key = key
+        self.quotas = quotas
+        self.rng = np.random.default_rng(seed)
+        self.scanned = 0
+        self.scanned_urban = 0
+        self.seen = {"text": 0, "no_text": 0}
+        self.counts = {"text": 0, "no_text": 0}
+        self.failures_count = 0
+        self.metrics = {
+            "scan_seconds": 0.0, "profiled_scanned": 0,
+            "load_seconds": 0.0, "load_count": 0,
+            "ocr_seconds": 0.0, "ocr_count": 0,
+            "checkpoint_seconds": 0.0, "checkpoint_count": 0,
+        }
+        self.quotas_increased = False
+        if resume:
+            state_row = self.conn.execute(
+                "SELECT payload FROM state WHERE name = 'progress'"
+            ).fetchone()
+            if state_row is None:
+                raise ValueError("Missing transactionally committed sampling state")
+            state = pickle.loads(state_row[0])
+            if state["version"] != 4:
+                raise ValueError("Unsupported SQLite state version")
+            quota_names = ("with_text", "without_text")
+            stable = lambda data: {
+                name: value for name, value in data.items()
+                if name not in quota_names
+            }
+            if stable(state["key"]) != stable(key):
+                raise ValueError("Checkpoint does not match dataset or settings")
+            previous = [state["key"][name] for name in quota_names]
+            current = [key[name] for name in quota_names]
+            if any(new < old for new, old in zip(current, previous)):
+                raise ValueError("Quota decreases are not supported")
+            self.quotas_increased = any(new > old for new, old in zip(current, previous))
+            if self.quotas_increased and not allow_quota_increase:
+                raise ValueError("Quota increases require --allow-quota-increase")
+            if self.quotas_increased:
+                print("WARNING: Increasing quotas does not replay previously discarded "
+                      "candidates; the enlarged reservoir is not fully uniform.")
+            self.scanned = state["scanned"]
+            self.scanned_urban = state["scanned_urban"]
+            self.seen = state["seen"]
+            self.counts = state["counts"]
+            self.failures_count = state["failures_count"]
+            self.metrics.update(state["metrics"])
+            self.rng.bit_generator.state = state["rng_state"]
+        else:
+            self.commit()
+
+    def add(self, category, row, item, detections):
+        self.seen[category] += 1
+        limit = self.quotas[category]
+        if limit == 0:
+            return
+        if self.counts[category] < limit:
+            slot = self.counts[category]
+            self.counts[category] += 1
+        else:
+            slot = int(self.rng.integers(self.seen[category]))
+            if slot >= limit:
+                return
+        entry = (row, item, detections, category)
+        self.conn.execute(
+            "INSERT OR REPLACE INTO selected (category, slot, payload) VALUES (?, ?, ?)",
+            (category, slot, sqlite3.Binary(pickle.dumps(entry, protocol=5))),
+        )
+
+    def add_failure(self, candidate_index, image_id, error):
+        self.failures_count += 1
+        self.conn.execute(
+            "INSERT OR REPLACE INTO failures VALUES (?, ?, ?)",
+            (candidate_index, str(image_id), str(error)),
+        )
+
+    def commit(self):
+        state = {
+            "version": 4, "key": self.key, "scanned": self.scanned,
+            "scanned_urban": self.scanned_urban, "seen": self.seen,
+            "counts": self.counts, "failures_count": self.failures_count,
+            "metrics": self.metrics, "rng_state": self.rng.bit_generator.state,
+        }
+        self.conn.execute(
+            "INSERT OR REPLACE INTO state (name, payload) VALUES ('progress', ?)",
+            (sqlite3.Binary(pickle.dumps(state, protocol=5)),),
+        )
+        self.conn.commit()
+
+    def selected_entries(self, seed):
+        """Iterate selected rows in reproducibly shuffled order, without loading payloads."""
+        # Slot IDs are small compared with the stored OCR annotation payloads.
+        slots = self.conn.execute(
+            "SELECT category, slot FROM selected ORDER BY category, slot"
+        ).fetchall()
+        rng = np.random.default_rng(seed)
+        rng.shuffle(slots)
+        for category, slot in slots:
+            (payload,) = self.conn.execute(
+                "SELECT payload FROM selected WHERE category = ? AND slot = ?",
+                (category, slot),
+            ).fetchone()
+            yield pickle.loads(payload)
+
+    def failure_records(self, limit=1000):
+        return [
+            {"image_id": image_id, "error": error}
+            for image_id, error in self.conn.execute(
+                "SELECT image_id, error FROM failures ORDER BY candidate_index LIMIT ?",
+                (limit,),
+            )
+        ]
+
+    def close(self):
+        self.conn.close()
+
+
+def collect_balanced_disk(
+    candidates, read_image, reader, with_text, without_text, confidence, seed,
+    database_path, checkpoint_key, checkpoint_minutes=10, max_hours=None,
+    resume=False, allow_quota_increase=False,
+    vertical_margin=DEFAULT_VERTICAL_MARGIN,
+):
+    """Scan candidates into a restart-safe SQLite reservoir and return its statistics."""
+    quotas = {"text": with_text, "no_text": without_text}
+    store = DiskReservoir(
+        database_path, checkpoint_key, quotas, seed, resume, allow_quota_increase
+    )
+    if store.scanned > len(candidates):
+        store.close()
+        raise ValueError("Checkpoint position exceeds the candidate pool")
+    started = time.monotonic()
+    next_checkpoint = started + checkpoint_minutes * 60
+    deadline = started + max_hours * 3600 if max_hours is not None else None
+    stop_requested = False
+    stop_reason = None
+
+    def request_stop(signum, frame):
+        nonlocal stop_requested
+        stop_requested = True
+
+    def persist():
+        checkpoint_started = time.monotonic()
+        store.metrics["checkpoint_count"] += 1
+        store.commit()
+        store.metrics["checkpoint_seconds"] += (
+            time.monotonic() - checkpoint_started
+        )
+
+    handlers = {}
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        try:
+            handlers[signum] = signal.signal(signum, request_stop)
+        except ValueError:
+            pass
+    try:
+        with tqdm(
+            candidates[store.scanned:], desc="OCR candidates", unit="img"
+        ) as progress:
+            for row in progress:
+                if all(store.seen[name] >= limit for name, limit in quotas.items()):
+                    stop_reason = "targets_met"
+                    break
+                if stop_requested or (deadline is not None and time.monotonic() >= deadline):
+                    stop_reason = "interrupted" if stop_requested else "time_limit"
+                    break
+                load_started = time.monotonic()
+                try:
+                    image = read_image(row)
+                    store.metrics["load_seconds"] += time.monotonic() - load_started
+                    store.metrics["load_count"] += 1
+                    ocr_started = time.monotonic()
+                    try:
+                        item, detections = detect_text(
+                            image, reader, str(row["id"]), confidence,
+                            return_detections=True,
+                        )
+                    finally:
+                        store.metrics["ocr_seconds"] += time.monotonic() - ocr_started
+                        store.metrics["ocr_count"] += 1
+                except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
+                    store.add_failure(store.scanned, row["id"], str(exc))
+                else:
+                    _, overlay_labels = classify_ocr(
+                        detections, item.height, vertical_margin=vertical_margin
+                    )
+                    for detection, is_overlay in zip(detections, overlay_labels):
+                        detection["is_metatext"] = is_overlay
+                        detection["region_type"] = (
+                            "metatext" if is_overlay else "scene_text"
+                        )
+                    category = "text" if item.boxes else "no_text"
+                    store.add(category, row, item, detections)
+                store.scanned += 1
+                store.scanned_urban += int(row.get("urban_candidate", False))
+                store.metrics["profiled_scanned"] += 1
+                progress.set_postfix_str(
+                    f"text={store.seen['text']}/{with_text}, "
+                    f"no_text={store.seen['no_text']}/{without_text}"
+                )
+                # Bound the amount of uncommitted work to 100 images.
+                if store.scanned % 100 == 0 or time.monotonic() >= next_checkpoint:
+                    persist()
+                    next_checkpoint = time.monotonic() + checkpoint_minutes * 60
+    finally:
+        store.metrics["scan_seconds"] += time.monotonic() - started
+        persist()
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
+
+    targets_met = all(store.seen[name] >= limit for name, limit in quotas.items())
+    if stop_reason is None:
+        stop_reason = "targets_met" if targets_met else "candidate_pool_exhausted"
+    selected_urban = 0
+    # SQL aggregation over unpickled entry records would be costly; count the
+    # selected urban flag once during export instead.
+    stats = {
+        "candidates_examined": store.scanned,
+        "urban_candidates_examined": store.scanned_urban,
+        "other_candidates_examined": store.scanned - store.scanned_urban,
+        "urban_fraction_examined": (
+            round(store.scanned_urban / store.scanned, 6) if store.scanned else None
+        ),
+        "selected_urban": selected_urban,
+        "selected_other": sum(store.counts.values()),
+        "selected_urban_fraction": None,
+        "images_ocr_processed": sum(store.seen.values()),
+        "detected_with_text": store.seen["text"],
+        "detected_without_text": store.seen["no_text"],
+        "selected_with_text": store.counts["text"],
+        "selected_without_text": store.counts["no_text"],
+        "target_with_text": with_text,
+        "target_without_text": without_text,
+        "failed_count": store.failures_count,
+        "failed": store.failure_records(),
+        "failed_list_truncated": store.failures_count > 1000,
+        "targets_met": targets_met,
+        "stop_reason": stop_reason,
+        "can_resume": store.scanned < len(candidates),
+        "quota_increased_on_resume": bool(resume and store.quotas_increased),
+        "performance": performance_summary(
+            store.metrics, store.seen, store.scanned
+        ),
+    }
+    return store, stats
+
+
+def export_disk_results(store, args, out_dir, image_dir, batch_size=2000):
+    """Stream annotations and Parquet rows in batches without collecting all records."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    started = time.monotonic()
+    writer = None
+    batch = []
+    selected_urban = 0
+    selected_count = 0
+    boxes_path = out_dir / "boxes.json"
+    ocr_path = out_dir / "ocr_text.json"
+    try:
+        with boxes_path.open("w", encoding="utf-8") as boxes_file, \
+                ocr_path.open("w", encoding="utf-8") as ocr_file:
+            boxes_file.write("[\n")
+            ocr_file.write("[\n")
+            for row, item, detections, category in tqdm(
+                store.selected_entries(args.seed),
+                total=sum(store.counts.values()),
+                desc="Export annotations",
+            ):
+                record = make_output_record(
+                    row, item, detections, category, args, image_dir
+                )
+                selected_urban += bool(row.get("urban_candidate", False))
+                if selected_count:
+                    boxes_file.write(",\n")
+                    ocr_file.write(",\n")
+                json.dump(item.to_dict(), boxes_file, ensure_ascii=False)
+                json.dump(
+                    {"image_id": str(row["id"]), "category": category,
+                     "detections": detections},
+                    ocr_file, ensure_ascii=False,
+                )
+                selected_count += 1
+                batch.append(record)
+                if len(batch) >= batch_size:
+                    table = pa.Table.from_pylist(batch)
+                    if writer is None:
+                        writer = pq.ParquetWriter(out_dir / "splits.parquet", table.schema)
+                    writer.write_table(table.cast(writer.schema))
+                    batch.clear()
+            boxes_file.write("\n]\n")
+            ocr_file.write("\n]\n")
+        if batch:
+            table = pa.Table.from_pylist(batch)
+            if writer is None:
+                writer = pq.ParquetWriter(out_dir / "splits.parquet", table.schema)
+            writer.write_table(table.cast(writer.schema))
+        if writer is None:
+            pd.DataFrame().to_parquet(out_dir / "splits.parquet", index=False)
+    finally:
+        if writer is not None:
+            writer.close()
+    return selected_count, selected_urban, time.monotonic() - started
+
+
+def reorder_for_shard_locality(frame, id_to_shard, window_size):
+    """Reduce random ZIP reopenings while preserving randomized local windows."""
+    if window_size <= 1:
+        return frame
+    shards = frame["id"].map(id_to_shard).to_numpy()
+    ordering = np.arange(len(frame))
+    for start in range(0, len(frame), window_size):
+        end = min(start + window_size, len(frame))
+        ordering[start:end] = ordering[start:end][
+            np.argsort(shards[start:end], kind="stable")
+        ]
+    return frame.iloc[ordering]
 
 def coordinates_to_xyz(coordinates):
     """
@@ -541,23 +942,27 @@ def export_images_only(args):
         elif source == "shards":
             split = "test" if stats["split"] == "test" else "train"
             selected_ids = set(frame["id"].astype(str))
-            members = {}
+            id_to_shard = {}
             for shard in stats["shards"]:
                 zf, names = list_shard(split, shard)
-                zips.append(zf)
-                for image_id, member_name in names.items():
-                    if str(image_id) in selected_ids:
-                        members[str(image_id)] = (zf, member_name)
+                try:
+                    for image_id in selected_ids.intersection(names):
+                        id_to_shard[image_id] = shard
+                finally:
+                    zf.close()
+            reader = BoundedShardReader(split, max_open=2)
 
             def read_bytes(row):
-                zf, member_name = members[str(row["id"])]
-                return zf.read(member_name)
+                image_id = str(row["id"])
+                return reader.read(id_to_shard[image_id], image_id)
         else:
             raise ValueError(f"Unsupported source in stats.json: {source}")
 
         result = export_selected_images(frame, read_bytes, C.OSV5M)
         print(json.dumps(result, indent=2))
     finally:
+        if source == "shards" and "reader" in locals():
+            reader.close()
         for zf in zips:
             zf.close()
 
@@ -583,6 +988,11 @@ def main():
     parser.add_argument("--max-city-distance-km", type=float, default=5.0)
     parser.add_argument("--cities-path", type=Path,
                         default=C.INPUT_DIR / "geonames" / "cities15000.txt")
+    parser.add_argument(
+        "--shard-locality-window", type=int, default=10_000,
+        help="Group candidates by shard within randomized windows of this size "
+             "to reduce ZIP reopening (default: 10000; 0 disables)",
+    )
     parser.add_argument("--gpu", action="store_true", help="Use GPU for EasyOCR if available")
     parser.add_argument("--output-name", default="ocr_balanced",
                         help="Subfolder name under output/ and input/osv5m/images/")
@@ -620,6 +1030,8 @@ def main():
     if not args.output_name or Path(args.output_name).name != args.output_name or args.output_name in (".", "..", "sample"):
         parser.error("--output-name must be a safe single directory name other than 'sample'")
 
+    if args.shard_locality_window < 0:
+        parser.error("--shard-locality-window must be nonnegative")
     if args.max_hours is not None and args.max_hours <= 0:
         parser.error("--max-hours must be positive")
     if args.checkpoint_minutes <= 0:
@@ -644,27 +1056,35 @@ def main():
         else:
             # OSV-5M has official train/test sets; validation is drawn from train.
             official_split = "test" if args.split == "test" else "train"
-            members = {}
+            # Index each archive, then immediately close it; only the active
+            # archives used for image reads remain open in a bounded cache.
+            id_to_shard = {}
             for shard in args.shards:
                 zf, names = list_shard(official_split, shard)
-                zips.append(zf)
-                for image_id, member_name in names.items():
-                    members[image_id] = (zf, member_name)
-            if not members:
+                try:
+                    for image_id in names:
+                        id_to_shard[str(image_id)] = shard
+                finally:
+                    zf.close()
+            if not id_to_shard:
                 parser.error("No images found in selected shards")
-            frame = metadata_rows(official_split, set(members), tuple(args.shards))
-            frame = frame[frame.id.isin(members)].drop_duplicates(subset="id").copy()
+            frame = metadata_rows(
+                official_split, set(id_to_shard), tuple(args.shards)
+            )
+            frame = frame[
+                frame.id.isin(id_to_shard)
+            ].drop_duplicates(subset="id").copy()
 
-            # Prevent a new train set from sharing sequences with the existing
-            # validation/test sample if such a sample is available.
             if args.split == "train" and C.SPLITS_PATH.exists():
                 shared = load_splits()
                 holdout = shared[shared.split.isin(("val", "test"))]
                 frame = frame[~frame.sequence.isin(holdout.sequence)]
 
+            shard_reader = BoundedShardReader(official_split, max_open=2)
+
             def read_bytes(row):
-                zf, member_name = members[str(row["id"])]
-                return zf.read(member_name)
+                image_id = str(row["id"])
+                return shard_reader.read(id_to_shard[image_id], image_id)
 
         if frame.empty:
             parser.error("No eligible candidates")
@@ -684,25 +1104,34 @@ def main():
         else:
             # Preserve the original sample order when urban sampling is disabled.
             frame = frame.sample(frac=1, random_state=args.seed)
+        if args.source == "shards" and args.shard_locality_window > 1:
+            frame = reorder_for_shard_locality(
+                frame, id_to_shard, args.shard_locality_window
+            )
         candidates = frame.to_dict("records")
-        from io import BytesIO
-
         def read_image(row):
             with Image.open(BytesIO(read_bytes(row))) as src:
                 return np.asarray(src.convert("RGB"))
 
         out_dir = C.OUTPUT_DIR / args.output_name / args.split
         out_dir.mkdir(parents=True, exist_ok=True)
-        checkpoint_path = out_dir / "sampling_checkpoint.pkl"
-        if checkpoint_path.exists() and not args.resume:
+        database_path = out_dir / "sampling_state.sqlite3"
+        legacy_checkpoint = out_dir / "sampling_checkpoint.pkl"
+        if legacy_checkpoint.exists():
             parser.error(
-                f"Checkpoint already exists at {checkpoint_path}; use --resume "
-                "or remove the checkpoint to start a new run"
+                "Legacy pickle checkpoint detected. The disk-backed sampler cannot "
+                "resume it. Use a new --output-name to start a fresh run."
             )
-        candidate_ids = (str(row["id"]) for row in candidates)
-        candidate_digest = hashlib.sha256(
-            "\n".join(candidate_ids).encode("utf-8")
-        ).hexdigest()
+        if database_path.exists() and not args.resume:
+            parser.error(
+                f"Sampling database already exists at {database_path}; "
+                "use --resume or choose a new --output-name"
+            )
+        candidate_hasher = hashlib.sha256()
+        for row in candidates:
+            candidate_hasher.update(str(row["id"]).encode("utf-8"))
+            candidate_hasher.update(b"\n")
+        candidate_digest = candidate_hasher.hexdigest()
         checkpoint_key = {
             "candidate_digest": candidate_digest,
             "split": args.split,
@@ -715,72 +1144,40 @@ def main():
             "confidence": args.confidence,
             "seed": args.seed,
             "urban_fraction": args.urban_fraction,
-            "min_city_population": args.min_city_population if args.urban_fraction else None,
+            "shard_locality_window": (
+                args.shard_locality_window if args.source == "shards" else None
+            ),
+            "min_city_population": (
+                args.min_city_population if args.urban_fraction else None
+            ),
             "max_city_distance_km": (
                 args.max_city_distance_km if args.urban_fraction else None
             ),
         }
         reader_started = time.monotonic()
-        reader = easyocr.Reader(["en"], gpu=args.gpu)
+        ocr_reader = easyocr.Reader(["en"], gpu=args.gpu)
         reader_seconds = time.monotonic() - reader_started
-        selected, stats = collect_balanced(
-            candidates, read_image, reader, args.with_text, args.without_text,
-            args.confidence, args.seed, checkpoint_path=checkpoint_path,
+        store, stats = collect_balanced_disk(
+            candidates, read_image, ocr_reader, args.with_text, args.without_text,
+            args.confidence, args.seed, database_path=database_path,
+            checkpoint_key=checkpoint_key,
             checkpoint_minutes=args.checkpoint_minutes, max_hours=args.max_hours,
-            resume=args.resume, checkpoint_key=checkpoint_key,
-            allow_quota_increase=args.allow_quota_increase,
+            resume=args.resume, allow_quota_increase=args.allow_quota_increase,
             vertical_margin=args.vertical_margin,
         )
-
         image_dir = C.OSV5M / "images" / args.output_name / args.split
-        out_dir.mkdir(parents=True, exist_ok=True)
         export_started = time.monotonic()
-        output_rows = []
-        boxes = []
-        ocr_records = []
-        for row, item, detections, category in tqdm(
-            selected, desc="Prepare selected annotations"
-        ):
-            target = image_dir / category / f"{row['id']}.jpg"
-            record = dict(row)
-            if args.source == "sample":
-                record["source_image_path"] = str(row["image_path"])
-            record["split"] = args.split
-            record["image_path"] = str(target.relative_to(C.OSV5M))
-            record["has_text"] = bool(item.boxes)
-            record["text_category"] = category
-            record["metatext_only"] = bool(detections) and all(
-                detection["is_metatext"] for detection in detections
+        try:
+            count, selected_urban, export_seconds = export_disk_results(
+                store, args, out_dir, image_dir
             )
-            record["has_scene_text"] = any(
-                not detection["is_metatext"] for detection in detections
-            )
-            record["has_metatext"] = any(
-                detection["is_metatext"] for detection in detections
-            )
-            record["ocr_text"] = " ".join(
-                detection["text"] for detection in detections
-            )
-            record["n_text_boxes"] = len(item.boxes)
-            record["n_scene_text_boxes"] = sum(
-                not detection["is_metatext"] for detection in detections
-            )
-            record["n_metatext_boxes"] = sum(
-                detection["is_metatext"] for detection in detections
-            )
-            output_rows.append(record)
-            boxes.append(item)
-            ocr_records.append({"image_id": str(row["id"]),
-                                "category": category, "detections": detections})
-
-        # Preserve all original OSV metadata, plus the OCR labels.
-        result = pd.DataFrame(output_rows)
-        result.to_parquet(out_dir / "splits.parquet", index=False)
-        save_boxes(boxes, out_dir / "boxes.json")
-        (out_dir / "ocr_text.json").write_text(
-            json.dumps(ocr_records, indent=2, ensure_ascii=False), encoding="utf-8"
+        finally:
+            store.close()
+        stats["selected_urban"] = selected_urban
+        stats["selected_other"] = count - selected_urban
+        stats["selected_urban_fraction"] = (
+            round(selected_urban / count, 6) if count else None
         )
-        export_seconds = time.monotonic() - export_started
         stats["performance"].update({
             "ocr_reader_initialization_seconds": round(reader_seconds, 3),
             "export_seconds": round(export_seconds, 3),
@@ -801,6 +1198,7 @@ def main():
         )
         (out_dir / "stats.json").write_text(json.dumps(stats, indent=2))
         if args.download_images:
+            result = pd.read_parquet(out_dir / "splits.parquet")
             if args.source == "sample":
                 def export_read_bytes(row):
                     return (C.OSV5M / row["source_image_path"]).read_bytes()
@@ -816,6 +1214,8 @@ def main():
             print(f"WARNING: targets incomplete ({stats['stop_reason']}); "
                   "partial results saved; use --resume to continue if candidates remain")
     finally:
+        if "shard_reader" in locals():
+            shard_reader.close()
         for zf in zips:
             zf.close()
 
