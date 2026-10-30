@@ -20,8 +20,6 @@ import g07.constants as C
 from g07.data.osv5m import list_shard, load_splits, metadata_rows
 from g07.interfaces import save_boxes
 from g07.ocr import (
-    DEFAULT_BANNER_WIDTH,
-    DEFAULT_HORIZONTAL_MARGIN,
     DEFAULT_VERTICAL_MARGIN,
     classify_ocr,
     detect_text,
@@ -136,8 +134,6 @@ def collect_balanced(
     checkpoint_path=None, checkpoint_minutes=10, max_hours=None, resume=False,
     checkpoint_key=None, allow_quota_increase=False,
     vertical_margin=DEFAULT_VERTICAL_MARGIN,
-    horizontal_margin=DEFAULT_HORIZONTAL_MARGIN,
-    banner_width=DEFAULT_BANNER_WIDTH,
 ):
     """
     Input:
@@ -449,10 +445,6 @@ def main():
     parser.add_argument("--confidence", type=float, default=0.3)
     parser.add_argument("--vertical-margin", type=float, default=0.10,
                         help="Top/bottom edge fraction for metatext (default: 0.10)")
-    parser.add_argument("--horizontal-margin", type=float, default=0.20,
-                        help="Left/right edge fraction for metatext (default: 0.20)")
-    parser.add_argument("--banner-width", type=float, default=0.75,
-                        help="Min OCR-box width fraction for top/bottom banner (default: 0.75)")
     parser.add_argument("--gpu", action="store_true", help="Use GPU for EasyOCR if available")
     parser.add_argument("--output-name", default="ocr_balanced",
                         help="Subfolder name under output/ and input/osv5m/images/")
@@ -481,10 +473,6 @@ def main():
         parser.error("--confidence must be in [0, 1]")
     if not 0 <= args.vertical_margin < 0.5:
         parser.error("--vertical-margin must be in [0, 0.5)")
-    if not 0 <= args.horizontal_margin < 0.5:
-        parser.error("--horizontal-margin must be in [0, 0.5)")
-    if not 0 < args.banner_width <= 1:
-        parser.error("--banner-width must be in (0, 1]")
     if not args.output_name or Path(args.output_name).name != args.output_name or args.output_name in (".", "..", "sample"):
         parser.error("--output-name must be a safe single directory name other than 'sample'")
 
@@ -566,8 +554,6 @@ def main():
             "without_text": args.without_text,
             "classification_version": 3,
             "vertical_margin": args.vertical_margin,
-            "horizontal_margin": args.horizontal_margin,
-            "banner_width": args.banner_width,
             "confidence": args.confidence,
             "seed": args.seed,
         }
@@ -581,8 +567,6 @@ def main():
             resume=args.resume, checkpoint_key=checkpoint_key,
             allow_quota_increase=args.allow_quota_increase,
             vertical_margin=args.vertical_margin,
-            horizontal_margin=args.horizontal_margin,
-            banner_width=args.banner_width,
         )
 
         image_dir = C.OSV5M / "images" / args.output_name / args.split
@@ -643,8 +627,6 @@ def main():
         stats.update({"split": args.split, "source": args.source, "shards": args.shards,
                       "seed": args.seed, "confidence_threshold": args.confidence,
                       "vertical_margin": args.vertical_margin,
-                      "horizontal_margin": args.horizontal_margin,
-                      "banner_width": args.banner_width,
                       "candidate_pool_size": len(candidates)})
         stats["performance"]["invocation_elapsed_seconds"] = round(
             time.monotonic() - main_started, 3
