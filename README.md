@@ -12,6 +12,7 @@ make format   # auto-fix with ruff
 make docker   # the same inside the pytorch/pytorch image
 make clean    # remove .venv and everything generated in output/
 make explain  # B: saliency, deletion/insertion curves and DINO cue boxes (GPU recommended)
+make faithfulness sanity cues  # B on the explainability subset (GPU, see Explainability)
 ```
 
 No prompts, no manual setup. `input/` and `output/` are filled by `make` and are not committed.
@@ -32,7 +33,7 @@ No prompts, no manual setup. `input/` and `output/` are filled by `make` and are
 ## Components
 
 - A: probabilistic location prediction (flow matching on the sphere)
-- B: explainability of predictions (`src/g07/explain.py`, `src/g07/cues.py`, notebook 04)
+- B: explainability of predictions (`src/g07/explain/`, notebooks 04-10)
 - C: robustness to textual cues
 
 All three read the same stored embeddings and write the same result format, see `src/interfaces.py`.
@@ -87,10 +88,15 @@ heatmap), whether we can trust that heatmap (deletion/insertion curves vs. a ran
 and what is actually in the image (signs, poles, vegetation... boxes from Grounding DINO).
 
 The model we explain is the frozen GeoCLIP encoder + the head of the countries predictor; So first we need the head
-through using (`make baselines`). Everything is in two files:
+through using (`make baselines`). Everything is in `src/g07/explain/`:
 
-- `src/g07/explain.py`: the model wrapper, saliency, deletion/insertion, plots, `run_pipeline`
-- `src/g07/cues.py`: Grounding DINO cue boxes, saved in the J1 box format
+- `model.py`: the model wrapper; `attribution.py`: grad, SmoothGrad, Integrated Gradients, Shapley
+- `faithfulness.py`: deletion/insertion and the A5 evaluation; `sanity.py`: A6 checks
+- `cues.py`: Grounding DINO cue boxes (J1 box format) and SegFormer stuff labels;
+  `cue_analysis.py`: A7 cue shares and cue deletion; `annotate.py`: A8 human cues
+- `subset.py`: the fixed explainability subset (A3); `plots.py`, `pipeline.py`: B1 figures and `run_pipeline`
+
+`import g07.explain as E` gives all the functions.
 
 `notebooks/04_explain.ipynb` builds the same thing step by step, with the reasoning behind each
 step. Read that if you want to know why something is done the way it is.
@@ -119,6 +125,25 @@ Output in `output/explain/`:
 How to read the AUCs: deletion should be **lower** than random, insertion **higher**. If not,
 the heatmap is not telling us much about the model.
 
+### On the explainability subset (A3-A8)
+
+A fixed, seeded subset of 900 test images (half correct, half wrong), every method on every
+image. GPU jobs on Fox: activate the venv, then `sbatch scripts/explain_job.sh <script> [options]`.
+
+```bash
+# A3: the subset; rerun whenever the head is retrained
+make explain-ids EXPLAIN_EMBEDDINGS=/fp/projects01/ec674/g07_shared/geoclip_500k/geoclip.npz
+# A5: maps of grad, SmoothGrad, IG, Shapley + deletion/insertion (dry run first: --n-images 64)
+python scripts/run_faithfulness.py
+# A6: mean-map and class sanity checks, on the A5 maps
+python scripts/run_sanity.py
+# A7: DINO boxes + stuff segmentation, cue shares and cue deletion
+python scripts/run_cues.py
+```
+
+Results go to `output/explain/{faithfulness,sanity,cues}/`. Notebooks 07-09 read them,
+notebook 10 is the A8 annotation (100 images) and the agreement with the maps.
+
 ### Using it from Python
 
 ```python
@@ -143,7 +168,7 @@ Cue boxes for one image:
 from PIL import Image
 
 import g07.constants as C
-from g07.cues import detect_cues, load_dino
+from g07.explain.cues import detect_cues, load_dino
 
 processor, dino = load_dino()
 meta = load_splits().set_index("id")
@@ -163,5 +188,5 @@ boxes = detect_cues(img, ids[0], processor, dino)  # J1 ImageBoxes
 - A detection is only kept if DINO's phrase contains a whole prompt phrase. "road marking"
   often comes back as just "road" (and boxes the whole road), so those are dropped. Prompt
   and label mapping are at the top of `cues.py` if you want to change them.
-- `tests/test_explain.py` runs the whole pipeline on 5 images with a fake model, so you can
+- `tests/explain/test_explain.py` runs the whole pipeline on 5 images with a fake model, so you can
   change things without a GPU and still check that nothing broke.
