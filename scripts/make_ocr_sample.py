@@ -362,13 +362,112 @@ def collect_balanced_disk(
     return store, stats
 
 
-def export_disk_results(store, args, out_dir, image_dir, batch_size=2000):
-    """Stream annotations and Parquet rows in batches without collecting all records."""
+def build_export_schema(record, metadata_dtypes=None):
+    """
+    Input:
+        record: Example output record containing all expected metadata keys.
+        metadata_dtypes: Optional pandas dtypes from the candidate metadata.
+    Output:
+        schema: Fixed PyArrow schema used for every export batch.
+    """
+    import pyarrow as pa
+
+    metadata_dtypes = metadata_dtypes or {}
+    boolean_columns = {
+        "urban_candidate", "has_text", "metatext_only",
+        "has_scene_text", "has_metatext",
+    }
+    integer_columns = {
+        "n_text_boxes", "n_scene_text_boxes", "n_metatext_boxes",
+    }
+    float_columns = {"latitude", "longitude"}
+    string_columns = {
+        "id", "sequence", "sub-region", "unique_sub-region",
+    }
+
+    fields = []
+    for name in record:
+        dtype = metadata_dtypes.get(name)
+        if name in string_columns:
+            arrow_type = pa.string()
+        elif name in boolean_columns:
+            arrow_type = pa.bool_()
+        elif name in integer_columns:
+            arrow_type = pa.int64()
+        elif name in float_columns:
+            arrow_type = pa.float64()
+        elif dtype is not None and pd.api.types.is_bool_dtype(dtype):
+            arrow_type = pa.bool_()
+        elif dtype is not None and pd.api.types.is_integer_dtype(dtype):
+            arrow_type = pa.int64()
+        elif dtype is not None and pd.api.types.is_float_dtype(dtype):
+            arrow_type = pa.float64()
+        else:
+            # Object/mixed columns must be strings across ALL batches.
+            arrow_type = pa.string()
+        fields.append(pa.field(name, arrow_type))
+    return pa.schema(fields)
+
+
+def normalize_export_record(record, schema):
+    """
+    Input:
+        record: Original metadata with OCR fields added.
+        schema: Fixed PyArrow schema for this export.
+    Output:
+        normalized: Record with stable scalar types and missing values.
+    """
+    import pyarrow as pa
+
+    normalized = {}
+    for field in schema:
+        value = record.get(field.name)
+        if value is None:
+            normalized[field.name] = None
+            continue
+        if isinstance(value, (list, tuple, dict)):
+            value = json.dumps(value, ensure_ascii=False, default=str)
+        else:
+            try:
+                if bool(pd.isna(value)):
+                    normalized[field.name] = None
+                    continue
+            except (TypeError, ValueError):
+                value = json.dumps(value, ensure_ascii=False, default=str)
+
+        if pa.types.is_string(field.type):
+            normalized[field.name] = str(value)
+        elif pa.types.is_boolean(field.type):
+            normalized[field.name] = bool(value)
+        elif pa.types.is_integer(field.type):
+            normalized[field.name] = int(value)
+        elif pa.types.is_floating(field.type):
+            normalized[field.name] = float(value)
+        else:
+            normalized[field.name] = value
+    return normalized
+
+
+def export_disk_results(
+    store, args, out_dir, image_dir, batch_size=2000, metadata_dtypes=None,
+):
+    """
+    Input:
+        store: SQLite-backed selected OCR records.
+        args: Sampling command-line configuration.
+        out_dir: Output directory for annotations and Parquet metadata.
+        image_dir: Destination directory used for image paths.
+        batch_size: Number of records written per Parquet row group.
+        metadata_dtypes: Original candidate metadata column dtypes.
+    Output:
+        result: Number exported, urban count, and export duration.
+    """
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     started = time.monotonic()
     writer = None
+    schema = None
     batch = []
     selected_urban = 0
     selected_count = 0
@@ -387,6 +486,11 @@ def export_disk_results(store, args, out_dir, image_dir, batch_size=2000):
                 record = make_output_record(
                     row, item, detections, category, args, image_dir
                 )
+                if schema is None:
+                    schema = build_export_schema(record, metadata_dtypes)
+                    writer = pq.ParquetWriter(
+                        out_dir / "splits.parquet", schema
+                    )
                 selected_urban += bool(row.get("urban_candidate", False))
                 if selected_count:
                     boxes_file.write(",\n")
@@ -398,20 +502,14 @@ def export_disk_results(store, args, out_dir, image_dir, batch_size=2000):
                     ocr_file, ensure_ascii=False,
                 )
                 selected_count += 1
-                batch.append(record)
+                batch.append(normalize_export_record(record, schema))
                 if len(batch) >= batch_size:
-                    table = pa.Table.from_pylist(batch)
-                    if writer is None:
-                        writer = pq.ParquetWriter(out_dir / "splits.parquet", table.schema)
-                    writer.write_table(table.cast(writer.schema))
+                    writer.write_table(pa.Table.from_pylist(batch, schema=schema))
                     batch.clear()
             boxes_file.write("\n]\n")
             ocr_file.write("\n]\n")
         if batch:
-            table = pa.Table.from_pylist(batch)
-            if writer is None:
-                writer = pq.ParquetWriter(out_dir / "splits.parquet", table.schema)
-            writer.write_table(table.cast(writer.schema))
+            writer.write_table(pa.Table.from_pylist(batch, schema=schema))
         if writer is None:
             pd.DataFrame().to_parquet(out_dir / "splits.parquet", index=False)
     finally:
@@ -1169,7 +1267,8 @@ def main():
         export_started = time.monotonic()
         try:
             count, selected_urban, export_seconds = export_disk_results(
-                store, args, out_dir, image_dir
+                store, args, out_dir, image_dir,
+                metadata_dtypes=frame.dtypes.to_dict(),
             )
         finally:
             store.close()
