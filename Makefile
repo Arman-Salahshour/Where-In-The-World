@@ -21,7 +21,8 @@ EMBEDDINGS  := output/embeddings/geoclip.npz
 HEAD        := output/baselines/country_mlp.pt
 
 .DEFAULT_GOAL := all
-.PHONY: all lint format test run data embeddings baselines baselines-dummy explain docker clean
+.PHONY: all lint format test run data embeddings baselines baselines-dummy explain docker clean \
+	explain-ids faithfulness sanity cues
 
 all: lint test data embeddings baselines run
 
@@ -89,3 +90,18 @@ location-report: | $(STAMP)
 N_EXPLAIN ?= 5
 explain: $(HEAD) | $(STAMP)
 	$(PYTHON) scripts/run_explain.py --n-images $(N_EXPLAIN)
+
+# A3-A7: explainability on the fixed subset of test images (GPU; on Fox: scripts/explain_job.sh).
+# EXPLAIN_EMBEDDINGS: the embeddings the head was trained on, e.g. the shared 500k ones.
+EXPLAIN_EMBEDDINGS ?= $(EMBEDDINGS)
+explain-ids: | $(STAMP)
+	$(PYTHON) scripts/select_explain_ids.py --embeddings $(EXPLAIN_EMBEDDINGS)
+
+faithfulness: | $(STAMP)
+	$(PYTHON) scripts/run_faithfulness.py
+
+sanity: | $(STAMP)
+	$(PYTHON) scripts/run_sanity.py
+
+cues: | $(STAMP)
+	$(PYTHON) scripts/run_cues.py
