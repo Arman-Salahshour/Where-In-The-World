@@ -118,6 +118,14 @@ def fit_flow(
 
 
 @torch.no_grad()
+def velocity_at(net: VelocityNet, x_latlon: np.ndarray, t: float, cond: torch.Tensor) -> np.ndarray:
+    """Velocity (N, 3) of the flow at the points x (lat, lon) and time t."""
+    xyz = torch.as_tensor(sphere.latlon_to_xyz(x_latlon), dtype=torch.float32)
+    times = torch.full((len(xyz), 1), t)
+    return net(xyz, times, cond).numpy().astype(np.float64)
+
+
+@torch.no_grad()
 def sample_flow(
     net: VelocityNet, cond: np.ndarray, steps: int = 50, rng: np.random.Generator | None = None
 ) -> np.ndarray:
@@ -126,11 +134,80 @@ def sample_flow(
     features = torch.as_tensor(cond, dtype=torch.float32)
     x = uniform_sphere(len(features), rng)
     for i in range(steps):
-        xyz = torch.as_tensor(sphere.latlon_to_xyz(x), dtype=torch.float32)
-        t = torch.full((len(features), 1), i / steps)
-        velocity = net(xyz, t, features).numpy().astype(np.float64)
+        velocity = velocity_at(net, x, i / steps, features)
         x = sphere.exp_map(x, velocity / steps)  # a small step along the velocity
     return x
+
+
+# Density
+
+
+def tangent_basis(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Two unit vectors orthogonal to each point x (N, 3) and to each other."""
+    z_axis = torch.tensor([0.0, 0.0, 1.0]).expand_as(x)
+    x_axis = torch.tensor([1.0, 0.0, 0.0]).expand_as(x)
+    helper = torch.where(x[:, 2:3].abs() < 0.9, z_axis, x_axis)
+    first = F.normalize(torch.cross(x, helper, dim=-1), dim=-1)
+    return first, torch.cross(x, first, dim=-1)
+
+
+@torch.no_grad()
+def divergence_at(
+    net: VelocityNet, x_latlon: np.ndarray, t: float, cond: torch.Tensor
+) -> np.ndarray:
+    """Divergence of the velocity field on the sphere (N,): how fast the flow spreads out.
+
+    On the sphere only the two tangent directions count. For each of them,
+    e is a unit vector in that direction and the Jacobian times e is the change
+    of the velocity when x moves along e.
+    The divergence is the sum of e. (J, e) over the two directions (a trace, computed exactly)."""
+    xyz = torch.as_tensor(sphere.latlon_to_xyz(x_latlon), dtype=torch.float32)
+    times = torch.full((len(xyz), 1), t)
+
+    def velocity(point: torch.Tensor) -> torch.Tensor:
+        return net(point, times, cond)
+
+    total = torch.zeros(len(xyz))
+    for direction in tangent_basis(xyz):
+        _, change = torch.func.jvp(velocity, (xyz,), (direction,))
+        total += (change * direction).sum(-1)
+    return total.numpy().astype(np.float64)
+
+
+def log_density_batch(
+    net: VelocityNet, cond: np.ndarray, latlon: np.ndarray, steps: int
+) -> np.ndarray:
+    """Log density of the flow at the points, per steredian.
+    Walk from t = 1 back to the noise at t = 0 (backwards along the velocity).
+    The density changes along the way by minus the divergence, and the noise has the uniform
+    density 1 / (4 pi):
+        log p(x) = log(1 / 4 pi) - integral of the divergence over t.
+    Midpoint rule: the divergence is taken halfway through each step."""
+    features = torch.as_tensor(cond, dtype=torch.float32)
+    x = np.asarray(latlon, dtype=np.float64)
+    h = 1.0 / steps
+    integral = np.zeros(len(x))
+    for i in range(steps):
+        t = 1.0 - i * h
+        halfway = sphere.exp_map(x, -0.5 * h * velocity_at(net, x, t, features))
+        integral += h * divergence_at(net, halfway, t - 0.5 * h, features)
+        x = sphere.exp_map(x, -h * velocity_at(net, halfway, t - 0.5 * h, features))
+    return -math.log(4 * math.pi) - integral
+
+
+def flow_log_density(
+    net: VelocityNet,
+    cond: np.ndarray,
+    latlon: np.ndarray,
+    steps: int = 100,
+    batch_size: int = 5000,
+) -> np.ndarray:
+    """Log density of the float (per steredian) at one (lat, lon) per row of cond. Batched."""
+    parts = [
+        log_density_batch(net, cond[i : i + batch_size], latlon[i : i + batch_size], steps)
+        for i in range(0, len(latlon), batch_size)
+    ]
+    return np.concatenate(parts)
 
 
 # Predictions
@@ -145,9 +222,9 @@ def medoid(samples: np.ndarray) -> tuple[float, float]:
 
 
 class FlowPredictor:
-    """Predictor contract: n_samples locations per image from the flow, and thei medoid as point.
+    """Predictor contract: n_samples locations per image from the flow, and their medoid as point.
 
-    There is no mixture, the density of the fow is computed seperately."""
+    There is no mixture, the density of the flow is computed separately."""
 
     name = "flow_matching"
 

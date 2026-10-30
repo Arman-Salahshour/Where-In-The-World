@@ -169,10 +169,13 @@ def build_report(
         f"Training images: {int(selected['n_train'].max())}",
         "",
         "## Best guess: how far off is the typical image?",
+        "",
         to_markdown(point),
         "",
         "## Density: how much probability sits on the true place? (lower NLL is better)",
+        "",
         f"Uniform density on the globe: NLL = {UNIFORM_NLL:.3f}",
+        "",
         to_markdown(density),
     ]
     (out_dir / "report.md").write_text("\n".join(text) + "\n")
