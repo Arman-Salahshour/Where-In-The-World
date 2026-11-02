@@ -7,6 +7,7 @@ images, and the CSV rows of the shards in use. Zips or CSVs already in input/osv
 locally instead.
 """
 
+import hashlib
 import os
 import shutil
 import zipfile
@@ -68,8 +69,13 @@ def list_shard(split, shard):
 
 def metadata_rows(split, ids, shards):
     """CSV rows of the given ids. Streams <split>.csv in chunks, stops once all ids are found,
-    and caches the result as input/osv5m/<split>_shards_<..>.csv."""
-    cache = C.OSV5M / f"{split}_shards_{'-'.join(shards)}.csv"
+    and caches the result under a deterministic, filename-length-safe name."""
+    shard_label = "-".join(shards)
+    cache_name = f"{split}_shards_{shard_label}.csv"
+    if len(cache_name.encode("utf-8")) > 240:
+        shard_hash = hashlib.sha256(shard_label.encode("utf-8")).hexdigest()[:16]
+        cache_name = f"{split}_shards_sha256_{shard_hash}.csv"
+    cache = C.OSV5M / cache_name
     if cache.exists():
         return read_metadata(cache)
 
