@@ -130,6 +130,7 @@ class DiskReservoir:
             "checkpoint_seconds": 0.0, "checkpoint_count": 0,
         }
         self.quotas_increased = False
+        self.quotas_decreased = False
         if resume:
             state_row = self.conn.execute(
                 "SELECT payload FROM state WHERE name = 'progress'"
@@ -148,9 +149,12 @@ class DiskReservoir:
                 raise ValueError("Checkpoint does not match dataset or settings")
             previous = [state["key"][name] for name in quota_names]
             current = [key[name] for name in quota_names]
-            if any(new < old for new, old in zip(current, previous)):
-                raise ValueError("Quota decreases are not supported")
-            self.quotas_increased = any(new > old for new, old in zip(current, previous))
+            self.quotas_decreased = any(
+                new < old for new, old in zip(current, previous)
+            )
+            self.quotas_increased = any(
+                new > old for new, old in zip(current, previous)
+            )
             if self.quotas_increased and not allow_quota_increase:
                 raise ValueError("Quota increases require --allow-quota-increase")
             if self.quotas_increased:
@@ -163,8 +167,53 @@ class DiskReservoir:
             self.failures_count = state["failures_count"]
             self.metrics.update(state["metrics"])
             self.rng.bit_generator.state = state["rng_state"]
+            if self.quotas_decreased:
+                for category, limit in self.quotas.items():
+                    self.reduce_quota(category, limit)
+                self.commit()
         else:
             self.commit()
+
+    def reduce_quota(self, category, limit):
+        """
+        Input:
+            category: Reservoir category to reduce.
+            limit: New maximum number of retained entries.
+        Output:
+            return_value: None; retained entries are uniformly downsampled.
+        """
+        count = self.counts[category]
+        if count <= limit:
+            return
+
+        retained_slots = set(
+            int(slot)
+            for slot in self.rng.choice(count, size=limit, replace=False)
+        )
+        empty_slots = [
+            slot for slot in range(limit) if slot not in retained_slots
+        ]
+        moved_slots = sorted(
+            slot for slot in retained_slots if slot >= limit
+        )
+
+        self.conn.executemany(
+            "DELETE FROM selected WHERE category = ? AND slot = ?",
+            ((category, slot) for slot in empty_slots),
+        )
+        self.conn.executemany(
+            "UPDATE selected SET slot = ? WHERE category = ? AND slot = ?",
+            (
+                (destination, category, origin)
+                for destination, origin in zip(empty_slots, moved_slots)
+            ),
+        )
+        self.conn.execute(
+            "DELETE FROM selected WHERE category = ? AND slot >= ?",
+            (category, limit),
+        )
+        self.counts[category] = limit
+        print(f"Reduced {category} reservoir: {count:,} -> {limit:,} images")
 
     def add(self, category, row, item, detections):
         self.seen[category] += 1
@@ -355,6 +404,7 @@ def collect_balanced_disk(
         "stop_reason": stop_reason,
         "can_resume": store.scanned < len(candidates),
         "quota_increased_on_resume": bool(resume and store.quotas_increased),
+        "quota_decreased_on_resume": bool(resume and store.quotas_decreased),
         "performance": performance_summary(
             store.metrics, store.seen, store.scanned
         ),
