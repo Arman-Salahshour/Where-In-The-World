@@ -6,6 +6,7 @@ import json
 import os
 import pickle
 import resource
+import shutil
 import sqlite3
 import signal
 import time
@@ -17,6 +18,9 @@ from urllib.request import urlretrieve
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+from huggingface_hub import hf_hub_download
 from PIL import Image
 from scipy.spatial import cKDTree
 from tqdm import tqdm
@@ -420,7 +424,6 @@ def build_export_schema(record, metadata_dtypes=None):
     Output:
         schema: Fixed PyArrow schema used for every export batch.
     """
-    import pyarrow as pa
 
     metadata_dtypes = metadata_dtypes or {}
     boolean_columns = {
@@ -467,7 +470,6 @@ def normalize_export_record(record, schema):
     Output:
         normalized: Record with stable scalar types and missing values.
     """
-    import pyarrow as pa
 
     normalized = {}
     for field in schema:
@@ -512,8 +514,6 @@ def export_disk_results(
     Output:
         result: Number exported, urban count, and export duration.
     """
-    import pyarrow as pa
-    import pyarrow.parquet as pq
 
     started = time.monotonic()
     writer = None
@@ -1060,6 +1060,107 @@ def export_selected_images(frame, read_bytes, image_root):
     }
 
 
+def export_shard_images(frame, split, shards, image_root):
+    """
+    Input:
+        frame: Existing image manifest with IDs and destination paths.
+        split: Official Hugging Face split containing source ZIP archives.
+        shards: Source shard identifiers from the saved OCR statistics.
+        image_root: Root directory containing the output image paths.
+    Output:
+        result: Counts and elapsed seconds for the image export.
+    """
+    started = time.monotonic()
+    pending = {}
+    skipped = 0
+
+    for row in frame.to_dict("records"):
+        image_id = str(row["id"])
+        target = image_root / row["image_path"]
+        if target.is_file():
+            skipped += 1
+            continue
+        if image_id in pending:
+            raise ValueError(f"Duplicate image ID in export manifest: {image_id}")
+        pending[image_id] = target
+
+    copied = 0
+    cache_root = image_root / ".ocr_export_zip_cache"
+    cache_root.mkdir(parents=True, exist_ok=True)
+
+    with tqdm(
+        total=len(frame),
+        initial=skipped,
+        desc="Export selected images",
+        unit="img",
+    ) as progress:
+        for shard in shards:
+            if not pending:
+                break
+
+            shard = str(shard)
+            relative_zip = Path("images") / split / f"{shard}.zip"
+            local_zip = image_root / relative_zip
+            cached_zip = cache_root / relative_zip
+            temporary_archive = not local_zip.is_file()
+
+            if temporary_archive:
+                print(f"Downloading source archive: {split}/{shard}.zip", flush=True)
+                archive_path = Path(
+                    hf_hub_download(
+                        repo_id=C.HF_REPO_ID,
+                        filename=relative_zip.as_posix(),
+                        repo_type="dataset",
+                        local_dir=cache_root,
+                    )
+                )
+            else:
+                archive_path = local_zip
+
+            try:
+                with zipfile.ZipFile(archive_path) as archive:
+                    for member in archive.namelist():
+                        if not member.lower().endswith(".jpg"):
+                            continue
+                        image_id = Path(member).stem
+                        target = pending.get(image_id)
+                        if target is None:
+                            continue
+
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        temporary = target.with_name(
+                            f"{target.name}.tmp.{os.getpid()}"
+                        )
+                        try:
+                            with archive.open(member) as source_file:
+                                with temporary.open("wb") as output_file:
+                                    shutil.copyfileobj(source_file, output_file)
+                            os.replace(temporary, target)
+                        finally:
+                            temporary.unlink(missing_ok=True)
+
+                        pending.pop(image_id)
+                        copied += 1
+                        progress.update(1)
+            finally:
+                # Keep pre-existing source archives; remove only export cache files.
+                if temporary_archive and archive_path.is_file():
+                    archive_path.unlink()
+
+    if pending:
+        raise FileNotFoundError(
+            f"Could not locate {len(pending)} selected images in source shards; "
+            f"first missing IDs: {list(pending)[:5]}"
+        )
+
+    return {
+        "copied": copied,
+        "skipped_existing": skipped,
+        "total": len(frame),
+        "seconds": round(time.monotonic() - started, 3),
+    }
+
+
 def export_images_only(args):
     """
     Input:
@@ -1074,45 +1175,33 @@ def export_images_only(args):
         raise FileNotFoundError(
             f"Missing manifest or stats in {out_dir}; run OCR sampling first"
         )
+
     frame = pd.read_parquet(manifest_path)
     stats = json.loads(stats_path.read_text(encoding="utf-8"))
     source = stats["source"]
-    zips = []
-    try:
-        if source == "sample":
-            if "source_image_path" not in frame.columns:
-                raise ValueError(
-                    "Sample-based export requires source_image_path in the manifest"
-                )
+    if source == "sample":
+        if "source_image_path" not in frame.columns:
+            raise ValueError(
+                "Sample-based export requires source_image_path in the manifest"
+            )
 
-            def read_bytes(row):
-                return (C.OSV5M / row["source_image_path"]).read_bytes()
-        elif source == "shards":
-            split = "test" if stats["split"] == "test" else "train"
-            selected_ids = set(frame["id"].astype(str))
-            id_to_shard = {}
-            for shard in stats["shards"]:
-                zf, names = list_shard(split, shard)
-                try:
-                    for image_id in selected_ids.intersection(names):
-                        id_to_shard[image_id] = shard
-                finally:
-                    zf.close()
-            reader = BoundedShardReader(split, max_open=2)
-
-            def read_bytes(row):
-                image_id = str(row["id"])
-                return reader.read(id_to_shard[image_id], image_id)
-        else:
-            raise ValueError(f"Unsupported source in stats.json: {source}")
+        def read_bytes(row):
+            """
+            Input:
+                row: Image manifest record containing a local source path.
+            Output:
+                image_bytes: Contents of the source image.
+            """
+            return (C.OSV5M / row["source_image_path"]).read_bytes()
 
         result = export_selected_images(frame, read_bytes, C.OSV5M)
-        print(json.dumps(result, indent=2))
-    finally:
-        if source == "shards" and "reader" in locals():
-            reader.close()
-        for zf in zips:
-            zf.close()
+    elif source == "shards":
+        split = "test" if stats["split"] == "test" else "train"
+        result = export_shard_images(frame, split, stats["shards"], C.OSV5M)
+    else:
+        raise ValueError(f"Unsupported source in stats.json: {source}")
+
+    print(json.dumps(result, indent=2))
 
 
 def main():
@@ -1347,16 +1436,7 @@ def main():
         )
         (out_dir / "stats.json").write_text(json.dumps(stats, indent=2))
         if args.download_images:
-            result = pd.read_parquet(out_dir / "splits.parquet")
-            if args.source == "sample":
-                def export_read_bytes(row):
-                    return (C.OSV5M / row["source_image_path"]).read_bytes()
-            else:
-                export_read_bytes = read_bytes
-            export_result = export_selected_images(result, export_read_bytes, C.OSV5M)
-            stats["performance"]["image_export_seconds"] = export_result["seconds"]
-            stats["image_export"] = export_result
-            (out_dir / "stats.json").write_text(json.dumps(stats, indent=2))
+            export_images_only(args)
         print(json.dumps(stats, indent=2))
         print("->", out_dir)
         if not stats["targets_met"]:
