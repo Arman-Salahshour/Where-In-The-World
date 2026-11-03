@@ -27,6 +27,16 @@ N_VAL = 25
 N_TEST = 25
 SHARDS = ("00",)
 
+# Fixed evaluation sets and train sizes
+SHARD_DIR = OUTPUT_DIR / "embeddings" / "shards"
+SHARD_SPLITS_PATH = OUTPUT_DIR / "embeddings" / "splits.parquet"
+N_TRAIN_SHARDS = 98
+N_TEST_SHARDS = 5
+N_VAL_FIXED = 20_000
+N_TEST_SMALL = 10_000  # expensive metrics (exact NLL) run on this subset
+VAL_GAP_KM = 1.0
+TRAIN_SIZES = (50_000, 100_000, 250_000, 500_000, 1_000_000, 2_000_000, 4_000_000)
+
 # CLIP normalization: applied inside GeoEncoder, never in the image transforms
 CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
 CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
