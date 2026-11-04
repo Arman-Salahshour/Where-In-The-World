@@ -53,6 +53,24 @@ def apply_random_boxes(image, boxes):
     return variant
 
 
+def overlaps_ocr(boxes, detections):
+    """
+    Input:
+        boxes: Rectangles in recipient image coordinates.
+        detections: OCR detections on the recipient image.
+    Output:
+        overlaps: Whether any randomized rectangle intersects OCR text.
+    """
+    return any(
+        x0 < original["xyxy"][2]
+        and x1 > original["xyxy"][0]
+        and y0 < original["xyxy"][3]
+        and y1 > original["xyxy"][1]
+        for x0, y0, x1, y1 in boxes
+        for original in detections
+    )
+
+
 def random_crop_from_donor(image, donor, detections, seed):
     """
     Input:
@@ -63,21 +81,25 @@ def random_crop_from_donor(image, donor, detections, seed):
     Output:
         variant: Recipient with a random crop of matched relative height.
         crop_xyxy: Applied recipient crop coordinates.
+        overlap_fallback: Whether the selected crop removes recipient OCR text.
     """
     height, width = image.shape[:2]
     donor_height = donor["height"]
     donor_crop = donor["crop_xyxy"]
     retained_fraction = (donor_crop[3] - donor_crop[1]) / donor_height
-    keep_height = max(1, min(height - 1, round(height * retained_fraction)))
-    if height < 2 or keep_height >= height:
+    if height < 2 or not 0 < retained_fraction < 1:
         raise ValueError("random crop cannot remove positive image area")
+    keep_height = max(1, min(height - 1, round(height * retained_fraction)))
 
     possible_tops = np.arange(height - keep_height + 1)
-    # Step 1: Prefer crops that retain existing OCR text when possible.
+    # Step 1: Prefer crops retaining all original recipient OCR boxes.
     scores = np.zeros(len(possible_tops), dtype=np.float64)
+    total_text_area = 0.0
     for detection in detections:
         left, top, right, bottom = detection["xyxy"]
         box_width = max(0.0, min(width, right) - max(0.0, left))
+        box_height = max(0.0, min(height, bottom) - max(0.0, top))
+        total_text_area += box_width * box_height
         scores += box_width * np.maximum(
             0.0,
             np.minimum(bottom, possible_tops + keep_height)
@@ -87,20 +109,24 @@ def random_crop_from_donor(image, donor, detections, seed):
     rng = np.random.default_rng(seed)
     top = int(rng.choice(options))
     bottom = top + keep_height
-    return image[top:bottom].copy(), [0, top, width, bottom]
+    overlap_fallback = bool(
+        total_text_area - float(scores[top]) > 1e-6
+    )
+    return image[top:bottom].copy(), [0, top, width, bottom], overlap_fallback
 
 
-def random_boxes_from_donor(image, donor, detections, seed, attempts=300):
+def random_boxes_from_donor(image, donor, detections, seed, attempts=100):
     """
     Input:
         image: Recipient RGB image.
         donor: Actual scene-text boxes and donor image dimensions.
-        detections: Original OCR boxes to avoid on recipient image.
+        detections: Recipient OCR boxes to avoid when feasible.
         seed: Reproducible random seed.
-        attempts: Maximum random placement attempts.
+        attempts: Maximum OCR-free random placement attempts.
     Output:
-        variant: Recipient with relocated, shape-preserving black rectangles.
+        variant: Recipient with matched black rectangles.
         boxes: Applied rectangular coordinates in recipient dimensions.
+        overlap_fallback: Whether an OCR-overlapping placement was accepted.
     """
     height, width = image.shape[:2]
     donor_width = donor["width"]
@@ -108,45 +134,48 @@ def random_boxes_from_donor(image, donor, detections, seed, attempts=300):
     donor_boxes = donor["scene_mask_boxes_xyxy"]
     if not donor_boxes:
         raise ValueError("box donor has no scene-text rectangles")
+    if not width or not height or not donor_width or not donor_height:
+        raise ValueError("invalid source or recipient dimensions")
 
-    # Step 2: Preserve each donor rectangle's relative size and group layout.
-    scaled_boxes = []
-    for x0, y0, x1, y1 in donor_boxes:
-        scaled_boxes.append([
+    # Step 2: Preserve donor rectangle sizes and relative group layout.
+    scaled_boxes = [
+        [
             round(x0 * width / donor_width),
             round(y0 * height / donor_height),
             round(x1 * width / donor_width),
             round(y1 * height / donor_height),
-        ])
+        ]
+        for x0, y0, x1, y1 in donor_boxes
+    ]
     min_x = min(box[0] for box in scaled_boxes)
     min_y = min(box[1] for box in scaled_boxes)
     max_x = max(box[2] for box in scaled_boxes)
     max_y = max(box[3] for box in scaled_boxes)
     group_width = max_x - min_x
     group_height = max_y - min_y
-    if group_width >= width or group_height >= height:
+    if group_width > width or group_height > height:
         raise ValueError("donor mask group cannot fit on recipient")
 
     rng = np.random.default_rng(seed)
-    for _ in range(attempts):
+
+    def sample_boxes():
         offset_x = int(rng.integers(-min_x, width - max_x + 1))
         offset_y = int(rng.integers(-min_y, height - max_y + 1))
-        boxes = [
+        return [
             [x0 + offset_x, y0 + offset_y, x1 + offset_x, y1 + offset_y]
             for x0, y0, x1, y1 in scaled_boxes
         ]
-        # Step 3: Avoid covering OCR text on any recipient image.
-        overlaps = any(
-            x0 < original["xyxy"][2]
-            and x1 > original["xyxy"][0]
-            and y0 < original["xyxy"][3]
-            and y1 > original["xyxy"][1]
-            for x0, y0, x1, y1 in boxes
-            for original in detections
-        )
-        if not overlaps:
-            return apply_random_boxes(image, boxes), boxes
-    raise ValueError("no OCR-free location for donor rectangular masks")
+
+    # Step 3: Try to avoid OCR text, then accept overlap if necessary.
+    for _ in range(attempts):
+        boxes = sample_boxes()
+        if not overlaps_ocr(boxes, detections):
+            return apply_random_boxes(image, boxes), boxes, False
+
+    boxes = sample_boxes()
+    return apply_random_boxes(image, boxes), boxes, overlaps_ocr(
+        boxes, detections
+    )
 
 
 def create_random_control(frame, annotations, donors, destination, condition, seed):
@@ -167,12 +196,13 @@ def create_random_control(frame, annotations, donors, destination, condition, se
     shuffled_donors = donors.copy()
     rng.shuffle(shuffled_donors)
     assignments = {}
-    cursor = 0
+
     for donor in tqdm(shuffled_donors, desc=condition):
-        while cursor < len(rows):
-            row = rows[cursor]
-            cursor += 1
+        # Step 4: Retry different recipients only when geometry cannot fit.
+        for row in rows:
             image_id = str(row.id)
+            if image_id in assignments or image_id == donor["id"]:
+                continue
             path = C.OSV5M / str(row.image_path)
             if not path.is_file():
                 raise FileNotFoundError(
@@ -180,20 +210,23 @@ def create_random_control(frame, annotations, donors, destination, condition, se
                     "export the full 18K test dataset first"
                 )
             image = load_rgb_image(path)
-            image_seed = stable_seed(f"{condition}:{image_id}", seed)
+            image_seed = stable_seed(
+                f"{condition}:{donor['id']}:{image_id}", seed
+            )
             try:
                 if donor["operation"] == "crop":
-                    variant, geometry = random_crop_from_donor(
+                    variant, geometry, overlap_fallback = random_crop_from_donor(
                         image, donor, annotations.get(image_id, []), image_seed
                     )
                     geometry_key = "crop_xyxy"
                 else:
-                    variant, geometry = random_boxes_from_donor(
+                    variant, geometry, overlap_fallback = random_boxes_from_donor(
                         image, donor, annotations.get(image_id, []), image_seed
                     )
                     geometry_key = "mask_boxes_xyxy"
             except ValueError:
                 continue
+
             target = destination / condition / f"{image_id}.jpg"
             save_variant(variant, target)
             assignments[image_id] = {
@@ -201,13 +234,20 @@ def create_random_control(frame, annotations, donors, destination, condition, se
                 "operation": donor["operation"],
                 "donor_image_id": donor["id"],
                 "random_seed": image_seed,
+                "random_mask_placement": (
+                    "fallback_overlap" if overlap_fallback else "ocr_free"
+                ),
+                "overlaps_recipient_text": overlap_fallback,
                 geometry_key: geometry,
             }
             break
         else:
             raise ValueError(
                 f"Could only generate {len(assignments)} of {len(donors)} "
-                f"requested random treatments for {condition}"
+                f"requested random treatments for {condition}. "
+                f"Unplaceable donor image_id={donor['id']}, "
+                f"operation={donor['operation']}, "
+                f"geometry={donor['crop_xyxy'] if donor['operation'] == 'crop' else donor['scene_mask_boxes_xyxy']}"
             )
     return assignments
 
@@ -392,7 +432,8 @@ def run_all_experiments(args, frame, annotations, source_dir, destination):
             "random_assignment": "independent uniform shuffles, without replacement per condition",
             "random_crop_geometry": "same retained-height fraction as donor",
             "random_box_geometry": "relative donor rectangles, rigidly relocated",
-            "random_boxes_avoid_recipient_ocr": True,
+            "random_boxes_avoid_recipient_ocr": "prefer, fallback to overlap after 100 attempts",
+            "random_crops_preserve_recipient_ocr": "prefer, fallback when impossible",
         }, indent=2), encoding="utf-8"
     )
     print(json.dumps(summary, indent=2), flush=True)

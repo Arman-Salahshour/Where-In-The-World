@@ -781,3 +781,123 @@ def test_metatext_boxes_fully_in_edge_regions_are_preserved():
 
     assert all(item["is_metatext"] for item in refined)
     assert changes == []
+
+
+def test_random_boxes_fallback_allows_recipient_text_overlap():
+    """
+    Input:
+        None: Full-image donor mask and a recipient containing OCR text.
+    Output:
+        result: Valid mask with explicit overlap fallback after 100 attempts.
+    """
+    from scripts.apply_ocr_masks import random_boxes_from_donor
+
+    image = np.full((40, 60, 3), 255, dtype=np.uint8)
+    donor = {
+        "id": "donor",
+        "operation": "boxes",
+        "width": 60,
+        "height": 40,
+        "scene_mask_boxes_xyxy": [[0, 0, 60, 40]],
+    }
+    recipient_ocr = [{"xyxy": [10, 10, 20, 20]}]
+
+    variant, boxes, fallback = random_boxes_from_donor(
+        image, donor, recipient_ocr, seed=42, attempts=100
+    )
+
+    assert boxes == [[0, 0, 60, 40]]
+    assert fallback is True
+    assert np.all(variant == 0)
+
+
+def test_random_boxes_prefer_ocr_free_placement():
+    """
+    Input:
+        None: A small donor mask and a recipient without OCR detections.
+    Output:
+        result: Complete random placement without overlap fallback.
+    """
+    from scripts.apply_ocr_masks import random_boxes_from_donor
+
+    image = np.full((40, 60, 3), 255, dtype=np.uint8)
+    donor = {
+        "id": "donor",
+        "operation": "boxes",
+        "width": 60,
+        "height": 40,
+        "scene_mask_boxes_xyxy": [[5, 5, 15, 15]],
+    }
+
+    variant, boxes, fallback = random_boxes_from_donor(
+        image, donor, [], seed=42, attempts=100
+    )
+
+    assert fallback is False
+    assert len(boxes) == 1
+    x0, y0, x1, y1 = boxes[0]
+    assert (x1 - x0, y1 - y0) == (10, 10)
+    assert np.all(variant[y0:y1, x0:x1] == 0)
+
+
+def test_random_crop_fallback_when_text_cannot_be_preserved():
+    """
+    Input:
+        None: Metadata crop and a recipient with OCR spanning its height.
+    Output:
+        result: Valid crop with recorded OCR-overlap fallback.
+    """
+    from scripts.apply_ocr_masks import random_crop_from_donor
+
+    image = np.full((100, 80, 3), 255, dtype=np.uint8)
+    donor = {"height": 100, "crop_xyxy": [0, 20, 80, 100]}
+    recipient_ocr = [{"xyxy": [0, 0, 80, 100]}]
+
+    variant, crop, fallback = random_crop_from_donor(
+        image, donor, recipient_ocr, seed=42
+    )
+
+    assert variant.shape == (80, 80, 3)
+    assert crop[3] - crop[1] == 80
+    assert fallback is True
+
+
+def test_random_assignment_retries_incompatible_recipient(tmp_path, monkeypatch):
+    """
+    Input:
+        tmp_path: Temporary image and output directories.
+        monkeypatch: Replaces the OSV5M root with test images.
+    Output:
+        result: Incompatible recipient remains available for later donors.
+    """
+    from scripts.apply_ocr_masks import create_random_control
+
+    image_root = tmp_path / "images"
+    image_root.mkdir()
+    for image_id in ("donor", "recipient_a", "recipient_b"):
+        Image.fromarray(
+            np.full((40, 60, 3), 255, dtype=np.uint8)
+        ).save(image_root / f"{image_id}.jpg")
+    monkeypatch.setattr(C, "OSV5M", image_root)
+    frame = pd.DataFrame([
+        {"id": image_id, "image_path": f"{image_id}.jpg"}
+        for image_id in ("donor", "recipient_a", "recipient_b")
+    ])
+    donors = [{
+        "id": "donor",
+        "operation": "boxes",
+        "width": 60,
+        "height": 40,
+        "scene_mask_boxes_xyxy": [[0, 0, 60, 40]],
+    }]
+
+    assignments = create_random_control(
+        frame, {}, donors, tmp_path / "output", "random_mask_all_text", 42
+    )
+
+    assert len(assignments) == 1
+    recipient_id, assignment = next(iter(assignments.items()))
+    assert recipient_id != "donor"
+    assert assignment["overlaps_recipient_text"] is False
+    assert (tmp_path / "output" / "random_mask_all_text" /
+            f"{recipient_id}.jpg").is_file()
