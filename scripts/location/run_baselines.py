@@ -1,8 +1,8 @@
 """Train the baselines and the J6 vMF head on stored embeddings and write the results table.
 
-    embeddings (A1)  ->  fit_country, fit_coordinate, fit_vmf     one model each
-                     ->  score: predict val and test, scored by the shared evaluation
-                     ->  write_outputs, plot_errors:  results.csv, results.json, histogram
+    embeddings  ->  fit_country, fit_coordinate, fit_vmf     one model each
+                ->  score: predict val and test, scored by the shared evaluation
+                ->  write_outputs, plot_errors:  results.csv, results.json, histogram
 
 Data: the first --n-train train images, and the first --n-eval val and test images (fixed).
 """
@@ -308,7 +308,7 @@ def main() -> None:
     }
     run_info = make_run_info(args, data, train, fitted)
     write_outputs(out, rows, run_info)
-    if not (args.dummy or args.no_log):
+    if not args.no_log:
         print("logged as run", log_run(rows, run_info, out, tag=args.tag))
     plot_errors(errors, out / "haversine_errors.png")
     print(f"Saved {len(rows)} metric rows and model artifacts to {out}")
