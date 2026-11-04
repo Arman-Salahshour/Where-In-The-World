@@ -137,6 +137,9 @@ def main():
     parser.add_argument("--mask-padding", type=int, default=3)
     parser.add_argument("--crop-margin", type=float, default=0.03)
     parser.add_argument("--edge-fraction", type=float, default=0.15)
+    parser.add_argument("--horizontal-gap-fraction", type=float, default=0.12)
+    parser.add_argument("--vertical-gap-fraction", type=float, default=0.06)
+    parser.add_argument("--no-refine-labels", action="store_true")
     parser.add_argument("--batch-size", type=int, default=32)
     args = parser.parse_args()
 
@@ -174,6 +177,9 @@ def main():
             image, annotations[image_id], seed=stable_seed(image_id, args.seed),
             mask_padding=args.mask_padding, crop_margin=args.crop_margin,
             edge_fraction=args.edge_fraction,
+            refine_labels=not args.no_refine_labels,
+            horizontal_gap_fraction=args.horizontal_gap_fraction,
+            vertical_gap_fraction=args.vertical_gap_fraction,
         )
         if not variants["random_mask_complete"]:
             incomplete_controls += 1
@@ -220,6 +226,9 @@ def main():
         "mask_padding": args.mask_padding,
         "crop_margin": args.crop_margin,
         "edge_fraction": args.edge_fraction,
+        "refine_labels": not args.no_refine_labels,
+        "horizontal_gap_fraction": args.horizontal_gap_fraction,
+        "vertical_gap_fraction": args.vertical_gap_fraction,
         "batch_size": args.batch_size,
         "conditions": CONDITIONS,
         "control_note": "random masks share the metatext crop with text removal",

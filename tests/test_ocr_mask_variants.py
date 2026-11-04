@@ -43,10 +43,11 @@ def test_mixed_crop_and_scene_mask():
     result = crop_and_mask_variants(
         image, regions, seed=7, mask_padding=0, crop_margin=0.05
     )
-    assert result["crop_xyxy"] == [0, 15, 100, 100]
-    assert result["text_removed"].shape == (85, 100, 3)
-    assert (result["text_removed"][35:45, 30:50] == 0).all()
-    assert (result["text_removed"][0:10, 0:10] == 200).all()
+    assert result["crop_xyxy"] == [0, 0, 100, 100]
+    assert result["text_removed"].shape == (100, 100, 3)
+    assert (result["text_removed"][50:60, 30:50] == 0).all()
+    assert result["label_changes"][0]["to"] == "scene_text"
+    assert (result["text_removed"][90:100, 90:100] == 200).all()
     assert result["text_mask_pixels"] == result["random_mask_pixels"]
     assert result["random_mask_complete"]
     assert np.array_equal(image, np.full_like(image, 200))
@@ -122,3 +123,85 @@ def test_relocated_control_is_a_rectangle():
     x0, y0, x1, y1 = result["random_mask_boxes_xyxy"][0]
     assert (x1 - x0, y1 - y0) == (20, 10)
     assert (result["random_masked"][y0:y1, x0:x1] == 0).all()
+
+
+def test_mixed_nearby_scene_text_becomes_metatext():
+    """
+    Input:
+        None: Mixed labels on adjacent bottom-overlay text boxes.
+    Output:
+        result: Both boxes become metatext and the bottom is cropped.
+    """
+    image = np.full((100, 200, 3), 200, dtype=np.uint8)
+    detections = [
+        detection([10, 90, 40, 98], True),
+        detection([45, 91, 80, 99], False),
+    ]
+    result = crop_and_mask_variants(
+        image, detections, seed=11, mask_padding=0, crop_margin=0.02
+    )
+    assert result["bottom_pixels"] > 0
+    assert result["text_mask_pixels"] == 0
+    assert [item["is_metatext"] for item in result["refined_detections"]] == [
+        True, True
+    ]
+    assert result["label_changes"][0]["to"] == "metatext"
+    assert detections[1]["is_metatext"] is False
+
+
+def test_distant_mixed_labels_become_scene_text():
+    """
+    Input:
+        None: Edge metatext and a distant independent scene-text box.
+    Output:
+        result: Both boxes are masked rather than cropping an edge.
+    """
+    image = np.full((100, 200, 3), 200, dtype=np.uint8)
+    detections = [
+        detection([10, 90, 40, 99], True),
+        detection([120, 30, 145, 40], False),
+    ]
+    result = crop_and_mask_variants(
+        image, detections, seed=15, mask_padding=0, crop_margin=0.02
+    )
+    assert result["crop_xyxy"] == [0, 0, 200, 100]
+    assert (result["text_removed"][90:99, 10:40] == 0).all()
+    assert (result["text_removed"][30:40, 120:145] == 0).all()
+    assert all(
+        not item["is_metatext"] for item in result["refined_detections"]
+    )
+
+
+def test_near_and_far_scene_text_groups_stay_distinct():
+    """
+    Input:
+        None: One edge overlay with a nearby and a distant scene region.
+    Output:
+        result: The distant sign remains scene text after refinement.
+    """
+    from g07.masking import refine_metatext_labels
+
+    detections = [
+        detection([5, 90, 30, 99], True),
+        detection([35, 92, 60, 99], False),
+        detection([150, 30, 175, 40], False),
+    ]
+    refined, changes = refine_metatext_labels(detections, 200, 100)
+    assert [item["is_metatext"] for item in refined] == [True, True, False]
+    assert len(changes) == 1
+
+
+def test_pure_scene_or_metatext_classification_is_unchanged():
+    """
+    Input:
+        None: OCR detections without mixed classes.
+    Output:
+        result: Refinement preserves the original classifications.
+    """
+    from g07.masking import refine_metatext_labels
+
+    for flag in (True, False):
+        detections = [detection([5, 5, 10, 12], flag)]
+        refined, changes = refine_metatext_labels(detections, 100, 100)
+        assert refined[0]["is_metatext"] is flag
+        assert changes == []

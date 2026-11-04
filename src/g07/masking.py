@@ -3,7 +3,8 @@
 import math
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
+from PIL import ImageFilter
 
 from g07.interfaces import Box
 
@@ -148,6 +149,165 @@ def random_area_matched_mask(text_mask, seed=42, attempts=100):
     return random_mask
 
 
+def _box_gap(first, second):
+    """
+    Input:
+        first: First OCR box in xyxy coordinates.
+        second: Second OCR box in xyxy coordinates.
+    Output:
+        gaps: Horizontal and vertical separation between the two boxes.
+    """
+    ax0, ay0, ax1, ay1 = first
+    bx0, by0, bx1, by1 = second
+    horizontal = max(0.0, bx0 - ax1, ax0 - bx1)
+    vertical = max(0.0, by0 - ay1, ay0 - by1)
+    return horizontal, vertical
+
+
+def refine_metatext_labels(
+    detections,
+    width,
+    height,
+    horizontal_gap_fraction=0.12,
+    vertical_gap_fraction=0.06,
+    edge_fraction=0.15,
+):
+    """
+    Input:
+        detections: OCR records with original is_metatext classifications.
+        width: Image width in pixels.
+        height: Image height in pixels.
+        horizontal_gap_fraction: Maximum horizontal box gap relative to width.
+        vertical_gap_fraction: Maximum vertical box gap relative to height.
+        edge_fraction: Fraction identifying plausible top/bottom overlays.
+    Output:
+        refined: Copies of detections with refined region_type labels.
+        changes: Records describing changed labels and why they changed.
+
+    Only mixed-label images are refined. A scene-text box close to an
+    edge-anchored metatext box is promoted to metatext. If no scene-text
+    box is close to a metatext group, that metatext is conservatively
+    relabeled as scene text. Unrelated distant scene text stays scene text.
+    """
+    if width < 1 or height < 1:
+        raise ValueError("image dimensions must be positive")
+    if not 0 <= horizontal_gap_fraction < 1:
+        raise ValueError("horizontal_gap_fraction must be in [0, 1)")
+    if not 0 <= vertical_gap_fraction < 1:
+        raise ValueError("vertical_gap_fraction must be in [0, 1)")
+    if not 0 < edge_fraction < 0.5:
+        raise ValueError("edge_fraction must be in (0, 0.5)")
+
+    refined = [dict(detection) for detection in detections]
+    original_meta = [
+        index for index, detection in enumerate(detections)
+        if detection.get("is_metatext", False)
+    ]
+    original_scene = [
+        index for index, detection in enumerate(detections)
+        if not detection.get("is_metatext", False)
+    ]
+    if not original_meta or not original_scene:
+        return refined, []
+
+    def is_near(first, second):
+        """
+        Input:
+            first: Index of the first OCR region.
+            second: Index of the second OCR region.
+        Output:
+            nearby: Whether box gaps fall below both thresholds.
+        """
+        horizontal, vertical = _box_gap(
+            detections[first]["xyxy"], detections[second]["xyxy"]
+        )
+        return (
+            horizontal <= horizontal_gap_fraction * width
+            and vertical <= vertical_gap_fraction * height
+        )
+
+    def edge_for(index):
+        """
+        Input:
+            index: OCR detection index.
+        Output:
+            edge: Top, bottom, or None for edge-anchored OCR detections.
+        """
+        _, y0, _, y1 = detections[index]["xyxy"]
+        if y0 <= edge_fraction * height:
+            return "top"
+        if y1 >= (1 - edge_fraction) * height:
+            return "bottom"
+        return None
+
+    # Step 1: Group spatially nearby regions without connecting opposite edges.
+    pending = set(range(len(detections)))
+    components = []
+    while pending:
+        seed_index = min(pending)
+        pending.remove(seed_index)
+        component = {seed_index}
+        queue = [seed_index]
+        while queue:
+            current = queue.pop()
+            neighbors = {
+                other for other in pending if is_near(current, other)
+            }
+            pending.difference_update(neighbors)
+            component.update(neighbors)
+            queue.extend(sorted(neighbors))
+        components.append(component)
+
+    # Step 2: Promote mixed groups anchored to a top/bottom overlay.
+    promoted = set()
+    for component in components:
+        metas = sorted(component.intersection(original_meta))
+        scenes = sorted(component.intersection(original_scene))
+        if not metas or not scenes:
+            continue
+        anchor_edges = {edge_for(index) for index in metas}
+        anchor_edges.discard(None)
+        if anchor_edges:
+            promoted.update(
+                scene for scene in scenes
+                if any(
+                    edge_for(meta) is not None and is_near(meta, scene)
+                    for meta in metas
+                )
+            )
+
+    # Step 3: Demote metatext groups that have no nearby scene-text evidence.
+    # Keep metadata attached to a promoted scene-text region or nearby scene OCR.
+    supported_meta = set()
+    for index in original_meta:
+        if edge_for(index) is None:
+            continue
+        if any(is_near(index, other) for other in original_scene):
+            supported_meta.add(index)
+        elif any(is_near(index, other) for other in promoted):
+            supported_meta.add(index)
+
+    # Step 4: Write refined labels without mutating the source annotations.
+    changes = []
+    for index, detection in enumerate(refined):
+        previous = bool(detection.get("is_metatext", False))
+        current = index in promoted or (index in supported_meta)
+        detection["is_metatext"] = current
+        detection["region_type"] = "metatext" if current else "scene_text"
+        if previous != current:
+            changes.append({
+                "index": index,
+                "xyxy": list(detection["xyxy"]),
+                "from": "metatext" if previous else "scene_text",
+                "to": detection["region_type"],
+                "reason": (
+                    "near_edge_metatext_group" if current
+                    else "no_nearby_scene_text_support"
+                ),
+            })
+    return refined, changes
+
+
 def plan_metatext_crop(width, height, detections, margin_fraction=0.03,
                        edge_fraction=0.15):
     """
@@ -213,7 +373,9 @@ def project_detections_to_crop(detections, crop_xyxy):
 
 def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
                            crop_margin=0.03, edge_fraction=0.15,
-                           random_attempts=100):
+                           random_attempts=100, refine_labels=True,
+                           horizontal_gap_fraction=0.12,
+                           vertical_gap_fraction=0.06):
     """
     Input:
         image: RGB NumPy image (height, width, 3).
@@ -223,20 +385,33 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
         crop_margin: Additional crop fraction around edge overlays.
         edge_fraction: Edge-proximity threshold for metatext cropping.
         random_attempts: Attempts to relocate each random mask region.
+        refine_labels: Whether to refine mixed OCR labels before masking.
+        horizontal_gap_fraction: Horizontal proximity threshold.
+        vertical_gap_fraction: Vertical proximity threshold.
     Output:
         result: Image variants, crop bounds, and mask statistics.
     """
     if image.ndim != 3 or image.shape[2] != 3:
         raise ValueError("image must be RGB (height, width, 3)")
     height, width = image.shape[:2]
+    if refine_labels:
+        classified, changes = refine_metatext_labels(
+            detections, width, height,
+            horizontal_gap_fraction=horizontal_gap_fraction,
+            vertical_gap_fraction=vertical_gap_fraction,
+            edge_fraction=edge_fraction,
+        )
+    else:
+        classified = [dict(detection) for detection in detections]
+        changes = []
     crop = plan_metatext_crop(
-        width, height, detections, crop_margin, edge_fraction
+        width, height, classified, crop_margin, edge_fraction
     )
     x0, y0, x1, y1 = crop["crop_xyxy"]
     cropped = image[y0:y1, x0:x1].copy()
     # Mask scene text and any metatext that cannot safely be edge-cropped.
     to_mask = [
-        detection for detection in detections
+        detection for detection in classified
         if not detection.get("is_metatext", False)
         or detection in crop["remaining_metatext"]
     ]
@@ -252,6 +427,8 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
     )
     return {
         "original": image.copy(),
+        "refined_detections": classified,
+        "label_changes": changes,
         "cropped": cropped,
         "text_removed": apply_blackout(cropped, text_mask),
         "random_masked": apply_blackout(cropped, random_mask),

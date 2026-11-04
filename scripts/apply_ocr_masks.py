@@ -81,6 +81,9 @@ def main():
     parser.add_argument("--mask-padding", type=int, default=3)
     parser.add_argument("--crop-margin", type=float, default=0.03)
     parser.add_argument("--edge-fraction", type=float, default=0.15)
+    parser.add_argument("--horizontal-gap-fraction", type=float, default=0.12)
+    parser.add_argument("--vertical-gap-fraction", type=float, default=0.06)
+    parser.add_argument("--no-refine-labels", action="store_true")
     args = parser.parse_args()
 
     source_dir = C.OUTPUT_DIR / args.output_name / args.split
@@ -109,6 +112,9 @@ def main():
             mask_padding=args.mask_padding,
             crop_margin=args.crop_margin,
             edge_fraction=args.edge_fraction,
+            refine_labels=not args.no_refine_labels,
+            horizontal_gap_fraction=args.horizontal_gap_fraction,
+            vertical_gap_fraction=args.vertical_gap_fraction,
         )
         paths = {}
         # Original images remain in their existing source directory.
@@ -130,6 +136,8 @@ def main():
             "random_mask_boxes_xyxy": result["random_mask_boxes_xyxy"],
             "random_seed": stable_seed(image_id, args.seed),
             "remaining_metatext_count": result["remaining_metatext_count"],
+            "refined_detections": result["refined_detections"],
+            "label_changes": result["label_changes"],
         })
 
     destination.mkdir(parents=True, exist_ok=True)
@@ -143,6 +151,9 @@ def main():
             "mask_padding": args.mask_padding,
             "crop_margin": args.crop_margin,
             "edge_fraction": args.edge_fraction,
+            "refine_labels": not args.no_refine_labels,
+            "horizontal_gap_fraction": args.horizontal_gap_fraction,
+            "vertical_gap_fraction": args.vertical_gap_fraction,
             "conditions": ["original", "text_removed", "random_masked"],
             "control_note": (
                 "random rectangular masks share the metatext crop; "
