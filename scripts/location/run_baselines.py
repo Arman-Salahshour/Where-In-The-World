@@ -4,7 +4,7 @@
                      ->  score: predict val and test, scored by the shared evaluation
                      ->  write_outputs, plot_errors:  results.csv, results.json, histogram
 
-Without --dummy the stored A1 embeddings are used, with it a small synthetic set (marked as such).
+Data: the first --n-train train images, and the first --n-eval val and test images (fixed).
 """
 
 import argparse
@@ -24,7 +24,8 @@ import torch
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from g07.constants import EMBEDDINGS_PATH
+from g07.constants import N_EVAL
+from g07.data.embeddings import load_embedding_set
 from g07.evaluation import evaluate_predictions
 from g07.interfaces import EmbeddingSet, save_predictions, write_results
 from g07.location.knn import KnnPredictor
@@ -36,28 +37,9 @@ from g07.models.baselines import MLP, CoordinatePredictor, CountryPredictor
 # Data
 
 
-def dummy_embeddings(seed: int = 42) -> EmbeddingSet:
-    """Generate repeatable synthetic samples, labels and disjoint splits."""
-    rng = np.random.default_rng(seed)
-    countries = ["NO", "FR", "JP", "CA"]
-    centers = np.array([[60, 11], [47, 2], [36, 138], [46, -75]], dtype=float)
-    labels = rng.integers(0, 4, size=160)
-    embedding_centers = rng.normal(0, 2, size=(4, 16))
-    embeddings = embedding_centers[labels] + rng.normal(0, 0.5, size=(160, 16))
-    coordinates = centers[labels] + rng.normal(0, 1, size=(160, 2))
-    return EmbeddingSet(
-        ids=[f"dummy_{i}" for i in range(160)],
-        embeddings=embeddings.astype(np.float32),
-        lat=coordinates[:, 0].astype(np.float32),
-        lon=coordinates[:, 1].astype(np.float32),
-        country=[countries[label] for label in labels],
-        split=["train"] * 100 + ["val"] * 30 + ["test"] * 30,
-    )
-
-
 def load_data(args: argparse.Namespace) -> tuple[EmbeddingSet, EmbeddingSet]:
     """All embeddings and their train part, checked."""
-    data = dummy_embeddings(args.seed) if args.dummy else EmbeddingSet.load(args.embeddings)
+    data = load_embedding_set(args.n_train, n_val=args.n_eval, n_test=args.n_eval)
     train = data.select("train")
     if len(train) == 0:
         raise ValueError("training split is empty")
@@ -178,8 +160,7 @@ def make_run_info(args, data: EmbeddingSet, train: EmbeddingSet, fitted: dict) -
     info = {
         "seed": args.seed,
         "epochs": args.epochs,
-        "data": "synthetic_dummy" if args.dummy else str(args.embeddings),
-        "synthetic": args.dummy,
+        "data": f"geoclip_{args.n_train}",
         "device": "cpu",
         "n_train": len(train),
         "n_val": len(data.select("val")),
@@ -207,7 +188,7 @@ def write_outputs(out: Path, rows: list, run_info: dict) -> None:
     (out / "run_info.json").write_text(json.dumps(run_info, indent=2))
 
 
-def plot_errors(errors: dict, path: Path, synthetic: bool) -> None:
+def plot_errors(errors: dict, path: Path) -> None:
     fig, ax = plt.subplots(figsize=(7, 4))
     if errors:
         for split, values in errors.items():
@@ -224,7 +205,7 @@ def plot_errors(errors: dict, path: Path, synthetic: bool) -> None:
         )
     ax.set_xlabel("Haversine error (km)")
     ax.set_ylabel("Images")
-    ax.set_title("Coordinate MLP errors" + (" (SYNTHETIC DATA)" if synthetic else ""))
+    ax.set_title("Coordinate MLP errors")
     fig.tight_layout()
     fig.savefig(path, dpi=140)
     plt.close(fig)
@@ -235,9 +216,7 @@ def plot_errors(errors: dict, path: Path, synthetic: bool) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--embeddings", type=Path, default=EMBEDDINGS_PATH)
     parser.add_argument("--output-dir", type=Path, default=Path("output/baselines"))
-    parser.add_argument("--dummy", action="store_true", help="use synthetic data instead of A1")
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
@@ -273,6 +252,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--components", type=int, default=5, help="vMF mixture components")
     parser.add_argument("--tag", default="", help="short label of this experiment in the run log")
     parser.add_argument("--no-log", action="store_true", help="do not append to the run log")
+    parser.add_argument("--n-train", type=int, default=500_000, help="number of train images")
+    parser.add_argument("--n-eval", type=int, default=N_EVAL, help="val and test images scored")
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error("--epochs must be positive")
@@ -329,7 +310,7 @@ def main() -> None:
     write_outputs(out, rows, run_info)
     if not (args.dummy or args.no_log):
         print("logged as run", log_run(rows, run_info, out, tag=args.tag))
-    plot_errors(errors, out / "haversine_errors.png", args.dummy)
+    plot_errors(errors, out / "haversine_errors.png")
     print(f"Saved {len(rows)} metric rows and model artifacts to {out}")
 
 

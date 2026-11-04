@@ -3,6 +3,7 @@ import pytest
 
 from g07 import interfaces as I
 from g07.location import locate, worldmap
+from g07.location.knn import KnnPredictor
 
 # In this file LLM was used to design the tests.
 
@@ -48,7 +49,7 @@ def test_locate_rejects_a_missing_file(tmp_path):
         locate.locate(tmp_path / "nope.jpg", tmp_path / "map.html")
 
 
-def test_knn_from_stored_embeddings_gives_a_map(tmp_path):
+def test_knn_predictor_gives_a_map(tmp_path):
     rng = np.random.default_rng(0)
     emb = I.EmbeddingSet(
         ids=[f"i{n}" for n in range(30)],
@@ -58,10 +59,9 @@ def test_knn_from_stored_embeddings_gives_a_map(tmp_path):
         country=["NO"] * 30,
         split=["train"] * 30,
     )
-    emb.save(tmp_path / "e.npz")
     image = tmp_path / "photo.jpg"
     image.write_bytes(b"x")
-    predictor = locate.knn_from_stored(tmp_path / "e.npz", k=5)
+    predictor = KnnPredictor(emb.select("train"), k=5)
     pred = locate.locate(image, tmp_path / "map.html", predictor=predictor)
     assert pred.country_probs == {"NO": 1.0}
     assert abs(pred.point[0] - 59.9) < 0.1
