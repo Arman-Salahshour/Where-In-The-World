@@ -8,7 +8,6 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 import torch
 from PIL import Image
@@ -19,8 +18,9 @@ from g07.data.osv5m import image_transforms
 from g07.masking import crop_and_mask_variants
 from g07.models.baselines import MLP
 
-from apply_ocr_masks import load_ocr_detections
-from apply_ocr_masks import stable_seed
+from g07.masking import load_ocr_detections
+from g07.masking import load_rgb_image
+from g07.masking import stable_seed
 
 
 CONDITIONS = ("original", "cropped", "text_removed", "random_masked")
@@ -171,8 +171,7 @@ def main():
         if image_id not in annotations:
             raise ValueError(f"Missing OCR annotations for image {image_id}")
         path = C.OSV5M / str(row.image_path)
-        with Image.open(path) as opened:
-            image = np.asarray(opened.convert("RGB"))
+        image = load_rgb_image(path)
         variants = crop_and_mask_variants(
             image, annotations[image_id], seed=stable_seed(image_id, args.seed),
             mask_padding=args.mask_padding, crop_margin=args.crop_margin,

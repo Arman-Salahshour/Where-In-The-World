@@ -1,12 +1,97 @@
 """Pixel-accurate text masking based on J1 bounding boxes."""
 
+import hashlib
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 from PIL import ImageFilter
 
-from g07.interfaces import Box
+
+
+
+def stable_seed(image_id, seed):
+    """
+    Input:
+        image_id: Stable image identifier.
+        seed: Global random seed.
+    Output:
+        value: Deterministic per-image seed.
+    """
+    payload = f"{seed}:{image_id}".encode("utf-8")
+    return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big")
+
+
+def load_ocr_annotations(path):
+    """
+    Input:
+        path: OCR JSON file containing image IDs and detections.
+    Output:
+        annotations: Dictionary indexed by image ID.
+    """
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    annotations = {}
+    for record in data:
+        image_id = str(record["image_id"])
+        if image_id in annotations:
+            raise ValueError(f"duplicate OCR detections for {image_id}")
+        for detection in record["detections"]:
+            if "xyxy" not in detection or "is_metatext" not in detection:
+                raise ValueError(f"invalid OCR detection for {image_id}")
+        annotations[image_id] = record
+    return annotations
+
+
+def load_ocr_detections(path):
+    """
+    Input:
+        path: OCR annotation JSON file.
+    Output:
+        detections: Dictionary of OCR detections indexed by image ID.
+    """
+    return {
+        image_id: record["detections"]
+        for image_id, record in load_ocr_annotations(path).items()
+    }
+
+
+def load_rgb_image(path):
+    """
+    Input:
+        path: Path to an existing image.
+    Output:
+        image: RGB NumPy array.
+    """
+    with Image.open(path) as opened:
+        return np.asarray(opened.convert("RGB"))
+
+
+def image_dimensions(path, row=None, annotation=None):
+    """
+    Input:
+        path: Path to an existing image.
+        row: Optional metadata row with width and height fields.
+        annotation: Optional OCR record with width and height fields.
+    Output:
+        dimensions: Width and height, preferring cached metadata.
+    """
+    for source in (annotation, row):
+        if source is None:
+            continue
+        width = source.get("width")
+        height = source.get("height")
+        if width is not None and height is not None:
+            try:
+                width = int(width)
+                height = int(height)
+            except (ValueError, TypeError, OverflowError):
+                continue
+            if width > 0 and height > 0:
+                return width, height
+    with Image.open(path) as opened:
+        return opened.size
 
 
 def boxes_to_mask(width, height, boxes, padding=0):
@@ -19,17 +104,11 @@ def boxes_to_mask(width, height, boxes, padding=0):
     Output:
         mask: boolean array with shape (height, width)
     """
-    if padding < 0:
-        raise ValueError("padding must be non-negative")
-
     mask = np.zeros((height, width), dtype=bool)
-    for box in boxes:
-        x0, y0, x1, y1 = box.xyxy
-        left = max(0, math.floor(x0 - padding))
-        top = max(0, math.floor(y0 - padding))
-        right = min(width, math.ceil(x1 + padding))
-        bottom = min(height, math.ceil(y1 + padding))
-        mask[top:bottom, left:right] = True
+    for x0, y0, x1, y1 in _padded_rectangles(
+        width, height, boxes, padding
+    ):
+        mask[y0:y1, x0:x1] = True
     return mask
 
 
@@ -69,83 +148,159 @@ def apply_blur(image, mask, radius=9):
 
 
 
-def random_area_matched_mask(text_mask, seed=42, attempts=100):
+def _padded_rectangles(width, height, boxes, padding):
     """
-    Create random rectangular masks with approximately the
-    same area and shape as detected text regions.
-
-    Attempts to avoid overlapping the original text regions.
-    If a rectangle cannot be placed, it is omitted rather than replacing it
-    with random individual pixels. Compare mask areas to check completeness.
+    Input:
+        width: Image width in pixels.
+        height: Image height in pixels.
+        boxes: OCR box dictionaries with xyxy coordinates.
+        padding: Pixel margin around every box.
+    Output:
+        rectangles: Clipped integer rectangles in xyxy form.
     """
-    text_mask = np.asarray(text_mask, dtype=bool)
+    if padding < 0:
+        raise ValueError("padding must be non-negative")
+    rectangles = []
+    for box in boxes:
+        x0, y0, x1, y1 = (
+            box["xyxy"] if isinstance(box, dict) else box.xyxy
+        )
+        rectangle = (
+            max(0, math.floor(x0 - padding)),
+            max(0, math.floor(y0 - padding)),
+            min(width, math.ceil(x1 + padding)),
+            min(height, math.ceil(y1 + padding)),
+        )
+        if rectangle[2] > rectangle[0] and rectangle[3] > rectangle[1]:
+            rectangles.append(rectangle)
+    return rectangles
 
-    if text_mask.ndim != 2:
-        raise ValueError("text_mask must be a 2D boolean array")
+
+def _overlap(first, second):
+    """
+    Input:
+        first: Integer xyxy rectangle.
+        second: Integer xyxy rectangle.
+    Output:
+        overlaps: Whether the rectangles share at least one pixel.
+    """
+    return (
+        first[0] < second[2]
+        and second[0] < first[2]
+        and first[1] < second[3]
+        and second[1] < first[3]
+    )
+
+
+def _rectangle_groups(rectangles):
+    """
+    Input:
+        rectangles: Padded source rectangles in xyxy form.
+    Output:
+        groups: Connected sets of overlapping source rectangles.
+    """
+    pending = set(range(len(rectangles)))
+    groups = []
+    while pending:
+        initial = min(pending)
+        pending.remove(initial)
+        group = [initial]
+        queue = [initial]
+        while queue:
+            current = queue.pop()
+            connected = {
+                other for other in pending
+                if _overlap(rectangles[current], rectangles[other])
+            }
+            pending.difference_update(connected)
+            queue.extend(sorted(connected))
+            group.extend(sorted(connected))
+        groups.append(sorted(group))
+    return groups
+
+
+def random_rectangular_mask(width, height, rectangles, seed=42, attempts=100):
+    """
+    Input:
+        width: Image width in pixels.
+        height: Image height in pixels.
+        rectangles: Clipped OCR rectangles after padding in xyxy form.
+        seed: Integer or NumPy random generator.
+        attempts: Maximum relocation attempts per overlapping box group.
+    Output:
+        result: Random boolean mask and relocated original-shape rectangles.
+    """
     if attempts < 1:
         raise ValueError("attempts must be positive")
+    if width < 1 or height < 1:
+        raise ValueError("image dimensions must be positive")
 
-    height, width = text_mask.shape
-    random_mask = np.zeros_like(text_mask, dtype=bool)
-    rng = np.random.default_rng(seed)
+    rng = seed if isinstance(seed, np.random.Generator) else np.random.default_rng(seed)
+    forbidden = np.zeros((height, width), dtype=bool)
+    for x0, y0, x1, y1 in rectangles:
+        forbidden[y0:y1, x0:x1] = True
 
-    if not text_mask.any():
-        return random_mask
+    relocated = np.zeros_like(forbidden)
+    placed_boxes = []
+    groups = _rectangle_groups(rectangles)
+    groups.sort(
+        key=lambda group: -(
+            max(rectangles[i][2] for i in group)
+            - min(rectangles[i][0] for i in group)
+        ) * (
+            max(rectangles[i][3] for i in group)
+            - min(rectangles[i][1] for i in group)
+        )
+    )
 
-    # Find rectangular regions using connected pixels.
-    visited = np.zeros_like(text_mask)
-    regions = []
+    for group in groups:
+        left = min(rectangles[i][0] for i in group)
+        top = min(rectangles[i][1] for i in group)
+        right = max(rectangles[i][2] for i in group)
+        bottom = max(rectangles[i][3] for i in group)
+        box_width = right - left
+        box_height = bottom - top
+        shape = np.zeros((box_height, box_width), dtype=bool)
+        for index in group:
+            x0, y0, x1, y1 = rectangles[index]
+            shape[y0 - top:y1 - top, x0 - left:x1 - left] = True
 
-    for y, x in zip(*np.where(text_mask)):
-        if visited[y, x]:
-            continue
-
-        stack = [(int(y), int(x))]
-        visited[y, x] = True
-        pixels = []
-
-        while stack:
-            cy, cx = stack.pop()
-            pixels.append((cy, cx))
-
-            for ny, nx in (
-                (cy - 1, cx), (cy + 1, cx),
-                (cy, cx - 1), (cy, cx + 1),
-            ):
-                if (
-                    0 <= ny < height
-                    and 0 <= nx < width
-                    and text_mask[ny, nx]
-                    and not visited[ny, nx]
-                ):
-                    visited[ny, nx] = True
-                    stack.append((ny, nx))
-
-        ys, xs = zip(*pixels)
-        regions.append((
-            max(ys) - min(ys) + 1,
-            max(xs) - min(xs) + 1,
-        ))
-
-    # Place larger rectangles first.
-    regions.sort(key=lambda r: r[0] * r[1], reverse=True)
-
-    for box_h, box_w in regions:
         for _ in range(attempts):
-            y = int(rng.integers(0, height - box_h + 1))
-            x = int(rng.integers(0, width - box_w + 1))
-
-            area = np.s_[y:y + box_h, x:x + box_w]
-
-            if text_mask[area].any():
+            x = int(rng.integers(0, width - box_width + 1))
+            y = int(rng.integers(0, height - box_height + 1))
+            destination = np.s_[y:y + box_height, x:x + box_width]
+            if np.any(forbidden[destination] & shape):
                 continue
-
-            if random_mask[area].any():
+            if np.any(relocated[destination] & shape):
                 continue
-
-            random_mask[area] = True
+            relocated[destination] |= shape
+            dx = x - left
+            dy = y - top
+            for index in group:
+                x0, y0, x1, y1 = rectangles[index]
+                placed_boxes.append([x0 + dx, y0 + dy, x1 + dx, y1 + dy])
             break
 
+    return relocated, placed_boxes
+
+
+def random_area_matched_mask(text_mask, seed=42, attempts=100):
+    """
+    Input:
+        text_mask: Existing two-dimensional boolean mask (legacy API).
+        seed: Integer or NumPy random generator.
+        attempts: Relocation attempts per component.
+    Output:
+        random_mask: Random rectangles derived from connected components.
+    """
+    text_mask = np.asarray(text_mask, dtype=bool)
+    if text_mask.ndim != 2:
+        raise ValueError("text_mask must be a 2D boolean array")
+    height, width = text_mask.shape
+    rectangles = mask_component_boxes(text_mask)
+    random_mask, _ = random_rectangular_mask(
+        width, height, rectangles, seed=seed, attempts=attempts
+    )
     return random_mask
 
 
@@ -217,7 +372,6 @@ def refine_metatext_labels(
     height,
     horizontal_gap_fraction=0.12,
     vertical_gap_fraction=0.06,
-    edge_fraction=0.15,
 ):
     """
     Input:
@@ -226,7 +380,6 @@ def refine_metatext_labels(
         height: Image height in pixels.
         horizontal_gap_fraction: Maximum horizontal box gap relative to width.
         vertical_gap_fraction: Maximum vertical box gap relative to height.
-        edge_fraction: Edge threshold retained for API compatibility.
     Output:
         refined: Copies of detections with refined region_type labels.
         changes: Records describing changed labels and why they changed.
@@ -235,15 +388,13 @@ def refine_metatext_labels(
     least one metatext box to classify all detections as metatext. If any
     scene-text box is distant, classify all detections as scene text.
     Single-class images remain unchanged.
-        """
+    """
     if width < 1 or height < 1:
         raise ValueError("image dimensions must be positive")
     if not 0 <= horizontal_gap_fraction < 1:
         raise ValueError("horizontal_gap_fraction must be in [0, 1)")
     if not 0 <= vertical_gap_fraction < 1:
         raise ValueError("vertical_gap_fraction must be in [0, 1)")
-    if not 0 < edge_fraction < 0.5:
-        raise ValueError("edge_fraction must be in (0, 0.5)")
 
     refined = [dict(detection) for detection in detections]
     original_meta = {
@@ -426,7 +577,6 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
             detections, width, height,
             horizontal_gap_fraction=horizontal_gap_fraction,
             vertical_gap_fraction=vertical_gap_fraction,
-            edge_fraction=edge_fraction,
         )
     else:
         classified = [dict(detection) for detection in detections]
@@ -451,12 +601,15 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
     boxes = project_detections_to_crop(to_mask, crop["crop_xyxy"])
     text_mask = boxes_to_mask(
         cropped.shape[1], cropped.shape[0],
-        [Box(xyxy=tuple(box["xyxy"]), label="text", score=1.0)
-         for box in boxes],
+        boxes,
         padding=mask_padding,
     )
-    random_mask = random_area_matched_mask(
-        text_mask, seed=np.random.default_rng(seed), attempts=random_attempts
+    rectangles = _padded_rectangles(
+        cropped.shape[1], cropped.shape[0], boxes, mask_padding
+    )
+    random_mask, random_boxes = random_rectangular_mask(
+        cropped.shape[1], cropped.shape[0], rectangles,
+        seed=seed, attempts=random_attempts,
     )
     return {
         "original": image.copy(),
@@ -472,7 +625,7 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
         "text_mask_pixels": int(text_mask.sum()),
         "random_mask_pixels": int(random_mask.sum()),
         "random_mask_complete": bool(random_mask.sum() == text_mask.sum()),
-        "random_mask_boxes_xyxy": mask_component_boxes(random_mask),
+        "random_mask_boxes_xyxy": random_boxes,
         "remaining_metatext_count": len(crop["remaining_metatext"]),
     }
 

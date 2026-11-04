@@ -1,52 +1,18 @@
 """Generate reproducible metatext crops and scene-text masking controls."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from PIL import Image
 from tqdm import tqdm
 
 import g07.constants as C
 from g07.masking import crop_and_mask_variants
-
-
-def stable_seed(image_id, seed):
-    """
-    Input:
-        image_id: Stable image identifier.
-        seed: User-provided global seed.
-    Output:
-        value: Stable image-specific integer seed.
-    """
-    payload = f"{seed}:{image_id}".encode("utf-8")
-    return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big")
-
-
-def load_ocr_detections(path):
-    """
-    Input:
-        path: Path to ocr_text.json produced by make_ocr_sample.py.
-    Output:
-        records: Mapping of image IDs to classified OCR detections.
-    """
-    data = json.loads(path.read_text(encoding="utf-8"))
-    results = {}
-    for item in data:
-        image_id = str(item["image_id"])
-        if image_id in results:
-            raise ValueError(f"duplicate OCR detections for {image_id}")
-        detections = item["detections"]
-        for detection in detections:
-            if "xyxy" not in detection:
-                raise ValueError(f"missing OCR coordinates for {image_id}")
-            if "is_metatext" not in detection:
-                raise ValueError(f"missing metatext classification for {image_id}")
-        results[image_id] = detections
-    return results
+from g07.masking import load_ocr_detections
+from g07.masking import load_rgb_image
+from g07.masking import stable_seed
 
 
 def save_variant(image, target):
@@ -105,10 +71,10 @@ def main():
             raise FileNotFoundError(
                 f"missing source image {image_path}; run --export-images-only first"
             )
-        with Image.open(image_path) as opened:
-            image = np.asarray(opened.convert("RGB"))
+        image = load_rgb_image(image_path)
+        image_seed = stable_seed(image_id, args.seed)
         result = crop_and_mask_variants(
-            image, detections[image_id], stable_seed(image_id, args.seed),
+            image, detections[image_id], image_seed,
             mask_padding=args.mask_padding,
             crop_margin=args.crop_margin,
             edge_fraction=args.edge_fraction,
@@ -134,7 +100,7 @@ def main():
             "random_mask_pixels": result["random_mask_pixels"],
             "random_mask_complete": result["random_mask_complete"],
             "random_mask_boxes_xyxy": result["random_mask_boxes_xyxy"],
-            "random_seed": stable_seed(image_id, args.seed),
+            "random_seed": image_seed,
             "remaining_metatext_count": result["remaining_metatext_count"],
             "refined_detections": result["refined_detections"],
             "label_changes": result["label_changes"],

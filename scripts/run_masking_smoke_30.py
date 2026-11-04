@@ -10,9 +10,15 @@ import pandas as pd
 from PIL import Image
 from PIL import ImageDraw
 from PIL import ImageFont
+from PIL import ImageOps
 
 import g07.constants as C
+from g07.masking import crop_and_mask_variants
+from g07.masking import load_ocr_detections
+from g07.masking import load_rgb_image
 from g07.masking import refine_metatext_labels
+from g07.masking import image_dimensions
+from g07.masking import load_ocr_annotations
 
 
 GROUPS = (
@@ -46,7 +52,6 @@ def select_images(
     number_per_group,
     horizontal_gap_fraction=0.12,
     vertical_gap_fraction=0.06,
-    edge_fraction=0.15,
 ):
     """
     Input:
@@ -54,19 +59,15 @@ def select_images(
         number_per_group: Number of downloaded images required per category.
         horizontal_gap_fraction: Horizontal proximity limit relative to width.
         vertical_gap_fraction: Vertical proximity limit relative to height.
-        edge_fraction: Edge fraction passed to the refinement function.
     Output:
         selected: Mapping of categories to selected image records.
     """
     frame = pd.read_parquet(source_dir / "splits.parquet")
-    annotations = json.loads((source_dir / "ocr_text.json").read_text(encoding="utf-8"))
-    annotations_by_id = {
-        str(record["image_id"]): record for record in annotations
-    }
+    annotations_by_id = load_ocr_annotations(source_dir / "ocr_text.json")
     selected = {group: [] for group in GROUPS}
     used_ids = set()
 
-    for _, row in frame.iterrows():
+    for row in frame.to_dict("records"):
         image_id = str(row["id"])
         if image_id in used_ids:
             continue
@@ -76,22 +77,25 @@ def select_images(
         image_path = C.OSV5M / str(row["image_path"])
         if not image_path.is_file():
             continue
-        with Image.open(image_path) as opened:
-            width, height = opened.size
-
-        refined_detections, _ = refine_metatext_labels(
-            record["detections"],
-            width,
-            height,
-            horizontal_gap_fraction=horizontal_gap_fraction,
-            vertical_gap_fraction=vertical_gap_fraction,
-            edge_fraction=edge_fraction,
-        )
+        detections = record["detections"]
+        has_metatext = any(item["is_metatext"] for item in detections)
+        has_scene_text = any(not item["is_metatext"] for item in detections)
+        if has_metatext and has_scene_text:
+            width, height = image_dimensions(image_path, row, record)
+            refined_detections, _ = refine_metatext_labels(
+                detections,
+                width,
+                height,
+                horizontal_gap_fraction=horizontal_gap_fraction,
+                vertical_gap_fraction=vertical_gap_fraction,
+            )
+        else:
+            refined_detections = detections
         group = classify_detections(refined_detections)
         if len(selected[group]) >= number_per_group:
             continue
         # Preserve original annotations; the masking script refines them itself.
-        selected[group].append((row.to_dict(), record))
+        selected[group].append((row, record))
         used_ids.add(image_id)
         if all(len(items) == number_per_group for items in selected.values()):
             break
@@ -192,6 +196,129 @@ def generate_comparisons(destination, group):
     print(f"{group}: {len(records)} comparisons saved to {destination}", flush=True)
 
 
+
+def build_comparison(images, image_id):
+    """
+    Input:
+        images: Named Pillow images to compare.
+        image_id: Identifier displayed in the comparison title.
+    Output:
+        comparison: Four-column image showing old and refined masking.
+    """
+    labels = (
+        "Original",
+        "Before refinement",
+        "After refinement",
+        "Refined random boxes",
+    )
+    width = 340
+    height = 240
+    header = 42
+    comparison = Image.new(
+        "RGB", (width * len(labels), height + header), "white"
+    )
+    draw = ImageDraw.Draw(comparison)
+    font = ImageFont.load_default()
+    for column, label in enumerate(labels):
+        preview = ImageOps.contain(images[column], (width, height))
+        x = column * width + (width - preview.width) // 2
+        y = header + (height - preview.height) // 2
+        comparison.paste(preview, (x, y))
+        draw.text((column * width + 8, 8), label, fill="black", font=font)
+        draw.text((column * width + 8, 23), image_id, fill="black", font=font)
+    return comparison
+
+def compare_images(source_dir, output_dir, image_ids, mask_padding, crop_margin):
+    """
+    Input:
+        source_dir: OCR sample directory containing splits and annotations.
+        output_dir: Destination for visual and metadata comparisons.
+        image_ids: Image identifiers to examine.
+        mask_padding: Pixel padding around scene-text boxes.
+        crop_margin: Fractional vertical margin around metatext cropping.
+    Output:
+        reports: Per-image label changes and crop geometry.
+    """
+    frame = pd.read_parquet(source_dir / "splits.parquet")
+    by_id = load_ocr_detections(source_dir / "ocr_text.json")
+    rows = frame.assign(id=frame["id"].astype(str)).set_index("id")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    reports = []
+    comparison_images = []
+
+    for image_id in image_ids:
+        if image_id not in rows.index or image_id not in by_id:
+            raise ValueError(f"Image {image_id} not found in {source_dir}")
+        row = rows.loc[image_id]
+        if isinstance(row, pd.DataFrame):
+            raise ValueError(f"Duplicate image ID: {image_id}")
+        image_path = C.OSV5M / str(row["image_path"])
+        if not image_path.is_file():
+            raise FileNotFoundError(
+                f"Missing {image_path}; download the selected test image first"
+            )
+        image = load_rgb_image(image_path)
+
+        original = crop_and_mask_variants(
+            image,
+            by_id[image_id],
+            seed=42,
+            mask_padding=mask_padding,
+            crop_margin=crop_margin,
+            refine_labels=False,
+        )
+        updated = crop_and_mask_variants(
+            image,
+            by_id[image_id],
+            seed=42,
+            mask_padding=mask_padding,
+            crop_margin=crop_margin,
+            refine_labels=True,
+        )
+        images = tuple(
+            Image.fromarray(array) for array in (
+                original["original"],
+                original["text_removed"],
+                updated["text_removed"],
+                updated["random_masked"],
+            )
+        )
+        comparison = build_comparison(images, image_id)
+        comparison.save(output_dir / f"{image_id}_comparison.png")
+        comparison_images.append(comparison)
+        report = {
+            "image_id": image_id,
+            "original_detections": by_id[image_id],
+            "refined_detections": updated["refined_detections"],
+            "label_changes": updated["label_changes"],
+            "before_crop_xyxy": original["crop_xyxy"],
+            "after_crop_xyxy": updated["crop_xyxy"],
+            "before_mask_boxes_xyxy": original["mask_xyxy"],
+            "after_mask_boxes_xyxy": updated["mask_xyxy"],
+            "random_mask_complete": updated["random_mask_complete"],
+        }
+        reports.append(report)
+        print(
+            f"Image {image_id}: {len(updated['label_changes'])} label changes; "
+            f"crop {original['crop_xyxy']} -> {updated['crop_xyxy']}",
+            flush=True,
+        )
+
+    sheet = Image.new(
+        "RGB",
+        (comparison_images[0].width, sum(item.height for item in comparison_images)),
+        "white",
+    )
+    y_offset = 0
+    for comparison in comparison_images:
+        sheet.paste(comparison, (0, y_offset))
+        y_offset += comparison.height
+    sheet.save(output_dir / "comparison_sheet.png")
+    (output_dir / "label_refinement_report.json").write_text(
+        json.dumps(reports, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return reports
+
 def main():
     """
     Input:
@@ -209,6 +336,12 @@ def main():
     parser.add_argument("--edge-fraction", type=float, default=0.15)
     parser.add_argument("--horizontal-gap-fraction", type=float, default=0.12)
     parser.add_argument("--vertical-gap-fraction", type=float, default=0.06)
+    parser.add_argument(
+        "--review-image-ids",
+        nargs="+",
+        default=None,
+        help="Optional IDs for additional before/after refinement comparisons.",
+    )
     args = parser.parse_args()
     if args.per_group < 1:
         parser.error("--per-group must be positive")
@@ -219,7 +352,6 @@ def main():
         args.per_group,
         horizontal_gap_fraction=args.horizontal_gap_fraction,
         vertical_gap_fraction=args.vertical_gap_fraction,
-        edge_fraction=args.edge_fraction,
     )
     write_subsets(selected, args.output_name, args.split)
 
@@ -250,6 +382,17 @@ def main():
         print(f"Processing {group}: {len(selected[group])} images", flush=True)
         subprocess.run(command, check=True)
         generate_comparisons(destination, group)
+
+    if args.review_image_ids:
+        review_output = root / "refinement_review"
+        compare_images(
+            source_dir,
+            review_output,
+            args.review_image_ids,
+            args.mask_padding,
+            args.crop_margin,
+        )
+        print(f"Saved before/after review under {review_output}", flush=True)
 
     print(f"Finished {len(GROUPS) * args.per_group} images: {root}", flush=True)
 
