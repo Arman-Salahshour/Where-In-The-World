@@ -118,8 +118,12 @@ def main():
         result: Writes prediction comparisons and pilot metrics.
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--w3-dir", type=Path, default=Path("output/ocr_500k"))
-    parser.add_argument("--split", default="train")
+    parser.add_argument(
+        "--w3-dir",
+        type=Path,
+        default=Path("output/ocr_test_18k"),
+    )
+    parser.add_argument("--split", default="test")
     parser.add_argument(
         "--checkpoint", type=Path,
         default=Path("output/baselines/country_mlp.pt"),
