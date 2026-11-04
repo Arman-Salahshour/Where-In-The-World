@@ -231,11 +231,11 @@ def refine_metatext_labels(
         refined: Copies of detections with refined region_type labels.
         changes: Records describing changed labels and why they changed.
 
-    For mixed-label images, connected groups containing both metatext and
-    scene text become metatext. Metatext without nearby scene text becomes
-    scene text. Single-class images remain unchanged. Proximity does not
-    require either box to lie within a particular distance of an image edge.
-    """
+    For mixed-label images, every scene-text box must be close to at
+    least one metatext box to classify all detections as metatext. If any
+    scene-text box is distant, classify all detections as scene text.
+    Single-class images remain unchanged.
+        """
     if width < 1 or height < 1:
         raise ValueError("image dimensions must be positive")
     if not 0 <= horizontal_gap_fraction < 1:
@@ -254,25 +254,27 @@ def refine_metatext_labels(
     if not original_meta or not original_scene:
         return refined, []
 
-    components = _nearby_components(
-        detections,
-        width,
-        height,
-        horizontal_gap_fraction,
-        vertical_gap_fraction,
+    # Step 1: Decide the classification for the entire mixed-label image.
+    all_scene_boxes_near = all(
+        any(
+            horizontal <= horizontal_gap_fraction * width
+            and vertical <= vertical_gap_fraction * height
+            for meta_index in original_meta
+            for horizontal, vertical in [
+                _box_gap(
+                    detections[meta_index]["xyxy"],
+                    detections[scene_index]["xyxy"],
+                )
+            ]
+        )
+        for scene_index in original_scene
     )
-    final_meta = set()
-    for component in components:
-        members = set(component)
-        if members.intersection(original_meta) and members.intersection(
-            original_scene
-        ):
-            final_meta.update(members)
 
+    # Step 2: Apply one label to all detections and track label changes.
     changes = []
     for index, detection in enumerate(refined):
         previous = index in original_meta
-        current = index in final_meta
+        current = all_scene_boxes_near
         detection["is_metatext"] = current
         detection["region_type"] = "metatext" if current else "scene_text"
         if previous != current:
@@ -282,8 +284,8 @@ def refine_metatext_labels(
                 "from": "metatext" if previous else "scene_text",
                 "to": detection["region_type"],
                 "reason": (
-                    "nearby_mixed_text_group" if current
-                    else "no_nearby_opposite_label"
+                    "image_level_nearby_mixed_text" if current
+                    else "image_level_distant_mixed_text"
                 ),
             })
 

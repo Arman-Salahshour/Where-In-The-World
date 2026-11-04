@@ -1,4 +1,4 @@
-"""Run a 40-image masking smoke test grouped by refined OCR labels."""
+"""Run a 30-image masking smoke test grouped by refined OCR labels."""
 
 import argparse
 import json
@@ -18,7 +18,6 @@ from g07.masking import refine_metatext_labels
 GROUPS = (
     "metatext_only",
     "scene_text_only",
-    "both",
     "no_text",
 )
 
@@ -28,13 +27,13 @@ def classify_detections(detections):
     Input:
         detections: OCR detection dictionaries containing is_metatext flags.
     Output:
-        category: One of metatext_only, scene_text_only, both, or no_text.
+        category: One of metatext_only, scene_text_only, or no_text.
     """
     has_metatext = any(item["is_metatext"] for item in detections)
     has_scene_text = any(not item["is_metatext"] for item in detections)
 
     if has_metatext and has_scene_text:
-        return "both"
+        raise ValueError("Mixed labels remain after image-level refinement")
     if has_metatext:
         return "metatext_only"
     if has_scene_text:
@@ -198,11 +197,11 @@ def main():
     Input:
         None: Reads command-line options for the smoke test.
     Output:
-        result: Creates four categorized, masked image datasets and comparisons.
+        result: Creates three categorized, masked image datasets and comparisons.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-output", default="ocr_test_18k")
-    parser.add_argument("--output-name", default="ocr_mask_smoke_40_refined")
+    parser.add_argument("--output-name", default="ocr_mask_smoke_30_refined")
     parser.add_argument("--split", default="test")
     parser.add_argument("--per-group", type=int, default=10)
     parser.add_argument("--mask-padding", type=int, default=3)

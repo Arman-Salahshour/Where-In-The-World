@@ -7,8 +7,8 @@ import pandas as pd
 from PIL import Image
 
 import g07.constants as C
-from scripts.run_masking_smoke_40 import classify_detections
-from scripts.run_masking_smoke_40 import select_images
+from scripts.run_masking_smoke_30 import classify_detections
+from scripts.run_masking_smoke_30 import select_images
 
 
 def test_select_images_uses_refined_labels(tmp_path, monkeypatch):
@@ -50,16 +50,15 @@ def test_select_images_uses_refined_labels(tmp_path, monkeypatch):
             "no_text",
         ),
     ]
-    # Preserve one independently mixed case by using an additional nearby
-    # metatext/scene group and a distant standalone scene group.
+    # A distant scene box overrides nearby mixed pairs.
     records.append((
-        "both",
+        "mixed_near_and_far",
         [
             {"xyxy": [60, 78, 80, 85], "is_metatext": True},
             {"xyxy": [65, 88, 85, 94], "is_metatext": False},
             {"xyxy": [5, 5, 20, 15], "is_metatext": False},
         ],
-        "both",
+        "scene_text_only",
     ))
     rows = []
     annotations = []
@@ -85,10 +84,9 @@ def test_select_images_uses_refined_labels(tmp_path, monkeypatch):
     assert ids == {
         "metatext_only": "nearby",
         "scene_text_only": "far",
-        "both": "both",
         "no_text": "empty",
     }
-    assert classify_detections(selected["metatext_only"][0][1]["detections"]) == "both"
+    assert selected["metatext_only"][0][0]["id"] == "nearby"
 
 
 def test_selection_does_not_mutate_annotations(tmp_path, monkeypatch):
@@ -131,5 +129,5 @@ def test_selection_does_not_mutate_annotations(tmp_path, monkeypatch):
         for rec in annotations
     ]))
     selected = select_images(source_dir, number_per_group=1)
-    assert len(selected) == 4
+    assert len(selected) == 3
     assert (source_dir / "ocr_text.json").read_text(encoding="utf-8") == original

@@ -172,12 +172,12 @@ def test_distant_mixed_labels_become_scene_text():
     )
 
 
-def test_near_and_far_scene_text_groups_stay_distinct():
+def test_near_and_far_scene_text_groups_share_image_label():
     """
     Input:
         None: One edge overlay with a nearby and a distant scene region.
     Output:
-        result: The distant sign remains scene text after refinement.
+        result: One distant scene region makes every detection scene text.
     """
     from g07.masking import refine_metatext_labels
 
@@ -187,7 +187,7 @@ def test_near_and_far_scene_text_groups_stay_distinct():
         detection([150, 30, 175, 40], False),
     ]
     refined, changes = refine_metatext_labels(detections, 200, 100)
-    assert [item["is_metatext"] for item in refined] == [True, True, False]
+    assert [item["is_metatext"] for item in refined] == [False, False, False]
     assert len(changes) == 1
 
 
@@ -311,3 +311,30 @@ def test_top_and_bottom_groups_are_both_cropped():
     assert result["top_pixels"] >= 26
     assert result["bottom_pixels"] >= 22
     assert result["text_mask_pixels"] == 0
+
+
+def test_image_level_refinement_never_keeps_both_labels():
+    """
+    Input:
+        None: A mixed image with nearby and distant scene-text boxes.
+    Output:
+        result: Every box receives the same final image-level classification.
+    """
+    from g07.masking import refine_metatext_labels
+
+    regions = [
+        detection([10, 90, 40, 99], True),
+        detection([45, 91, 80, 99], False),
+        detection([120, 20, 150, 35], False),
+    ]
+    refined, changes = refine_metatext_labels(regions, 200, 100)
+    assert not any(item["is_metatext"] for item in refined)
+    assert len(changes) == 1
+
+    distant_regions = [
+        detection([10, 90, 40, 99], True),
+        detection([120, 20, 150, 35], False),
+    ]
+    refined, changes = refine_metatext_labels(distant_regions, 200, 100)
+    assert not any(item["is_metatext"] for item in refined)
+    assert len(changes) == 1
