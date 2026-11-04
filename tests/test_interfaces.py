@@ -1,7 +1,6 @@
 import numpy as np
 import pytest
 
-import g07.contract_demo as contract_demo
 import g07.interfaces as I
 
 # In this file LLM was used to design the tests.
@@ -90,12 +89,6 @@ def test_clip_box_makes_detector_output_valid():
 def test_results_reject_non_finite():
     with pytest.raises(ValueError):
         I.ResultRow("m", "test", "nll", float("nan"), n=3)
-
-
-def test_demo_writes_all_files(tmp_path):
-    contract_demo.main(str(tmp_path))
-    for name in ("embeddings.npz", "predictions.json", "boxes.json", "results.json"):
-        assert (tmp_path / name).exists()
 
 
 def test_mixture_survives_json_and_invalid_weights_are_rejected():

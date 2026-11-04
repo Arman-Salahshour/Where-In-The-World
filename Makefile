@@ -41,11 +41,10 @@ test: $(STAMP)
 $(SPLITS_FILE):
 	@echo "missing $(SPLITS_FILE): run the embedding jobs and make_splits.py first"; exit 1
 
-# make run: contract demo, then the results table (A placeholder + W1 baselines) and one
+# make run: contract demo, then the results table (kNN + W1 baselines) and one
 # test image as a world map with a heatmap (output/results/, output/figures/world_map_<id>.png)
 run: $(HEAD) | $(STAMP)
 	mkdir -p output
-	$(PYTHON) -m g07.contract_demo
 	$(PYTHON) scripts/run_results.py --n-train $(N_TRAIN)
 
 # Docker usage

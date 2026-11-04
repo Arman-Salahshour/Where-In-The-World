@@ -1,0 +1,246 @@
+"""Static world maps for the notebook and the report (PNG/PDF).
+
+Building blocks, each draws one layer on world axes and works for any model:
+
+    plot_points          dots where the images are
+    plot_density         a density on a lat/lon grid, shaded like terrain (hillshade)
+    plot_paths           sampling paths from noise to the answer, with arrows
+    plot_markers         true location and best guess
+
+    density_grid         density of a sample cloud on a grid (kernel smoothing of the samples)
+    plot_prediction_map  all of the above for one prediction
+
+A model only has to give a density array (from samples, or its exact density) and, if wanted, its
+"""
+
+import numpy as np
+from matplotlib.axes import Axes
+from matplotlib.collections import LineCollection
+from matplotlib.colors import LightSource
+
+from g07 import sphere
+from g07.location.viz import style
+
+STEP_DEG = 1.0  # grid resolution of the density image
+CHUNK = 200  # samples per block, keeps the (grid x samples) matrix small
+
+
+def _unit(lat, lon) -> np.ndarray:
+    """Unit vectors (..., 3) of points given in degrees."""
+    lat, lon = np.broadcast_arrays(np.radians(lat), np.radians(lon))
+    return np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1)
+
+
+def plot_points(
+    ax: Axes,
+    lat,
+    lon,
+    *,
+    color: str = style.POINTS,
+    label: str | None = None,
+    size: float = 4,
+    alpha: float = 0.6,
+    max_points: int = 50_000,
+    seed: int = 0,
+) -> Axes:
+    """Dots at (lat, lon) in degrees. Draws at most max_points, a seeded random subset."""
+    style.world_axes(ax)
+    lat, lon = np.asarray(lat), np.asarray(lon)
+    if len(lat) > max_points:
+        keep = np.random.default_rng(seed).choice(len(lat), max_points, replace=False)
+        lat, lon = lat[keep], lon[keep]
+    ax.scatter(
+        lon,
+        lat,
+        s=size,
+        alpha=alpha,
+        color=color,
+        edgecolors="none",
+        rasterized=True,
+        label=label,
+        zorder=1,
+    )
+    return style.world_axes(ax)
+
+
+def density_grid(samples, kappa_km: float = 300.0, step: float = STEP_DEG):
+    """Smooth the samples with a von Mises-Fisher kernel and evaluate it on a lat/lon grid.
+
+    This is only a smoother, it does not assume that the model is a vMF: any shape of the sample
+    cloud stays. kappa_km is the width of the kernel in km (about one standard deviation).
+    Returns lats, lons and the density per steradian with shape (len(lats), len(lons)).
+    """
+    kappa = (sphere.EARTH_RADIUS_KM / kappa_km) ** 2  # vMF: kappa ~ 1 / sigma^2 on the unit sphere
+    lats = np.arange(-90 + step / 2, 90, step)
+    lons = np.arange(-180 + step / 2, 180, step)
+    grid = _unit(lats[:, None], lons[None, :]).reshape(-1, 3)
+    points = _unit(samples[:, 0], samples[:, 1])
+    # vMF density kappa / (2 pi (1 - exp(-2 kappa))) * exp(kappa (cos - 1)), mean over samples
+    norm = kappa / (2 * np.pi * (1 - np.exp(-2 * kappa)))
+    total = np.zeros(len(grid))
+    for start in range(0, len(points), CHUNK):
+        cos = grid @ points[start : start + CHUNK].T
+        total += np.exp(kappa * (cos - 1)).sum(axis=1)
+    density = norm * total / len(points)
+    return lats, lons, density.reshape(len(lats), len(lons))
+
+
+def plot_density(
+    ax: Axes,
+    lats,
+    lons,
+    density,
+    *,
+    color: str = style.DENSITY,
+    relief: bool = True,
+    gamma: float = 0.5,
+    light_azimuth: float = 315.0,
+    light_altitude: float = 40.0,
+    relief_strength: float = 25.0,
+) -> Axes:
+    """A density on a regular lat/lon grid, transparent where it is low.
+
+    relief=True lights the density like terrain, so peaks look like hills (3D impression).
+    gamma < 1 lifts weak modes; relief_strength scales the height of the hills.
+    """
+    style.world_axes(ax)
+    density = np.asarray(density, dtype=float)
+    scaled = np.clip(density / density.max(), 0, 1) ** gamma
+    cmap = style.density_cmap(color)
+    if relief:
+        light = LightSource(azdeg=light_azimuth, altdeg=light_altitude)
+        step = float(lats[1] - lats[0])
+        rgba = light.shade(
+            scaled, cmap=cmap, blend_mode="soft", vert_exag=relief_strength * step, dx=1, dy=1
+        )
+    else:
+        rgba = cmap(scaled)
+    half_lat, half_lon = (lats[1] - lats[0]) / 2, (lons[1] - lons[0]) / 2
+    ax.imshow(
+        rgba,
+        extent=(lons[0] - half_lon, lons[-1] + half_lon, lats[0] - half_lat, lats[-1] + half_lat),
+        origin="lower",
+        interpolation="bilinear",
+        zorder=2,
+    )
+    return style.world_axes(ax)
+
+
+def _split_at_dateline(path: np.ndarray) -> list[np.ndarray]:
+    """Cut a path of (lat, lon) where it jumps across +-180 degrees, so no line crosses the map."""
+    jumps = np.flatnonzero(np.abs(np.diff(path[:, 1])) > 180) + 1
+    return np.split(path, jumps)
+
+
+def plot_paths(
+    ax: Axes,
+    paths,
+    *,
+    color: str = style.DENSITY,
+    linewidth: float = 0.9,
+    alpha: float = 0.55,
+    arrows_at: tuple[float, ...] = (0.3, 0.65),
+) -> Axes:
+    """Sampling paths as thin lines with arrow heads that show the direction of the flow.
+
+    paths: array (n_paths, n_steps, 2) of (lat, lon), from the noise (first step) to the answer.
+    arrows_at: positions along the path, as fractions, where an arrow head is drawn.
+    """
+    style.world_axes(ax)
+    paths = np.asarray(paths)
+    segments = [
+        piece[:, ::-1] for path in paths for piece in _split_at_dateline(path) if len(piece) > 1
+    ]
+    ax.add_collection(
+        LineCollection(segments, colors=color, linewidths=linewidth, alpha=alpha, zorder=3)
+    )
+    n_steps = paths.shape[1]
+    for path in paths:
+        for fraction in arrows_at:
+            i = min(int(fraction * (n_steps - 1)), n_steps - 2)
+            start, end = path[i], path[i + 1]
+            if abs(end[1] - start[1]) > 180:  # this step crosses the dateline, skip the arrow
+                continue
+            ax.annotate(
+                "",
+                xy=(end[1], end[0]),
+                xytext=(start[1], start[0]),
+                arrowprops={
+                    "arrowstyle": "->",
+                    "color": color,
+                    "alpha": alpha,
+                    "lw": linewidth,
+                    "shrinkA": 0,
+                    "shrinkB": 0,
+                },
+                zorder=3,
+            )
+    return style.world_axes(ax)
+
+
+def plot_markers(ax: Axes, true_latlon=None, guess=None) -> Axes:
+    """Green X at the true location and black X at the best guess (each optional)."""
+    if guess is not None:
+        ax.scatter(
+            guess[1],
+            guess[0],
+            s=90,
+            marker="x",
+            linewidths=2.5,
+            color=style.GUESS,
+            zorder=4,
+            label="best guess",
+        )
+    if true_latlon is not None:
+        ax.scatter(
+            true_latlon[1],
+            true_latlon[0],
+            s=110,
+            marker="x",
+            linewidths=3,
+            color=style.TRUTH,
+            zorder=5,
+            label="true location",
+        )
+    handles, labels = ax.get_legend_handles_labels()
+    unique = dict(zip(labels, handles, strict=True))  # several calls must not repeat entries
+    ax.legend(unique.values(), unique.keys(), loc="lower left", frameon=False)
+    return style.world_axes(ax)
+
+
+def plot_prediction_map(
+    ax: Axes,
+    prediction,
+    true_latlon=None,
+    background=None,
+    kappa_km: float = 300.0,
+    color: str = style.DENSITY,
+    relief: bool = True,
+    paths=None,
+) -> Axes:
+    """Where does the model think the image was taken? Every layer is optional.
+
+    prediction    interfaces.Prediction: its samples give the density, its point (or the mean
+                  direction of the samples) the best guess
+    true_latlon   (lat, lon) of the true location, or None
+    background    array (n, 2) of (lat, lon), e.g. all training locations, drawn in gray
+    color         hue of the density and the paths, one per model or sample
+    paths         array (n_paths, n_steps, 2) of sampling paths, or None
+    """
+    if prediction.samples is None and prediction.point is None:
+        raise ValueError("a map needs a point or samples")
+    style.world_axes(ax)
+    if background is not None and len(background):
+        background = np.asarray(background)
+        plot_points(
+            ax, background[:, 0], background[:, 1], color=style.BACKGROUND, size=2, alpha=0.35
+        )
+    if prediction.samples is not None:
+        lats, lons, density = density_grid(np.asarray(prediction.samples), kappa_km)
+        plot_density(ax, lats, lons, density, color=color, relief=relief)
+    if paths is not None:
+        plot_paths(ax, paths, color=color)
+    guess = prediction.point
+    if guess is None:
+        guess = sphere.mean_direction(np.asarray(prediction.samples))
+    return plot_markers(ax, true_latlon, guess)

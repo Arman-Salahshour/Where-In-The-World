@@ -1,11 +1,11 @@
-"""World map for one prediction: where does the model think the image was taken?
+"""Interactive world map for one prediction: where does the model think the image was taken?
 
 The output is one self-contained HTML file (Leaflet through folium)
 Open it in any browser, the background tiles are loaded from the internet.
 
 What is drawn
     heat layer      the sampled location, so several modes show up
-    greek marker    the true location, if it is known
+    green marker    the true location, if it is known
 
 
 Demo: python -m g07.location.worldmap [output.html]
@@ -35,7 +35,7 @@ def best_guess(pred: I.Prediction) -> tuple[float, float]:
     raise ValueError("a map needs a point or samples, country probabilites alone are not enough")
 
 
-def make_map(
+def make_interactive_map(
     pred: I.Prediction, truth: tuple[float, float] | None = None, title: str | None = None
 ) -> folium.Map:
     lat, lon = best_guess(pred)
@@ -69,7 +69,7 @@ def make_map(
     return m
 
 
-def save_map(
+def save_interactive_map(
     pred: I.Prediction,
     path: str | Path,
     truth: tuple[float, float] | None = None,
@@ -77,7 +77,7 @@ def save_map(
 ) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    make_map(pred, truth, title).save(str(path))
+    make_interactive_map(pred, truth, title).save(str(path))
     return path
 
 
@@ -94,7 +94,7 @@ def demo_prediction(seed: int = 0) -> I.Prediction:
 
 
 def main(out_path: str | Path = C.OUTPUT_DIR / "examples" / "map.html") -> None:
-    path = save_map(
+    path = save_interactive_map(
         demo_prediction(), out_path, truth=(59.4, 10.4), title="demo prediction, not a real model"
     )
     print(f"wrote {path}")
