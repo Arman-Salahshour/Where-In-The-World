@@ -1,9 +1,11 @@
-"""W4 country-classifier text masking pilot on the W3 balanced OCR subset."""
+"""Evaluate original, cropped, OCR-masked, and random-masked geolocation images."""
+
 import argparse
 import json
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -14,55 +16,138 @@ from PIL import Image
 import g07.constants as C
 from g07.data.encoder import load_geo_encoder
 from g07.data.osv5m import image_transforms
-from g07.interfaces import load_boxes
-from g07.masking import apply_blackout, boxes_to_mask, random_area_matched_mask
+from g07.masking import crop_and_mask_variants
 from g07.models.baselines import MLP
+
+from apply_ocr_masks import load_ocr_detections
+from apply_ocr_masks import stable_seed
+
+
+CONDITIONS = ("original", "cropped", "text_removed", "random_masked")
 
 
 def metrics(frame):
+    """
+    Input:
+        frame: Long-form predictions for each masking condition.
+    Output:
+        summary: Per-group metrics comparing masking conditions.
+    """
     output = []
-    for (group, condition), part in frame.groupby(["group", "condition"], sort=False):
-        with_reference = part[part["country"].notna() & (part["country"] != "")]
+    for (group, condition), part in frame.groupby(
+        ["group", "condition"], sort=False
+    ):
+        labeled = part[part["country"].notna() & (part["country"] != "")]
         output.append({
             "group": group,
             "condition": condition,
             "n_images": len(part),
-            "n_labeled": len(with_reference),
-            "accuracy": float((with_reference.prediction == with_reference.country).mean())
-                        if len(with_reference) else None,
+            "n_labeled": len(labeled),
+            "accuracy": (
+                float((labeled.prediction == labeled.country).mean())
+                if len(labeled) else None
+            ),
             "prediction_change_rate": float(part.changed.mean()),
-            "mean_original_class_probability_change": float(part.original_class_prob_change.mean()),
+            "mean_original_class_probability_change": float(
+                part.original_class_prob_change.mean()
+            ),
             "mean_mask_fraction": float(part.mask_fraction.mean()),
+            "mean_crop_fraction": float(part.crop_fraction.mean()),
         })
     return pd.DataFrame(output)
 
 
+def evaluate_batch(prepared, encoder, classifier, checkpoint, countries, device):
+    """
+    Input:
+        prepared: Items holding four image-transformed masking conditions.
+        encoder: GeoCLIP image encoder.
+        classifier: Trained country classifier.
+        checkpoint: Baseline parameters, including embedding dimension.
+        countries: Country labels corresponding to prediction scores.
+        device: Torch inference device.
+    Output:
+        records: Long-form model predictions for the batch.
+    """
+    tensors = torch.stack([
+        tensor
+        for item in prepared
+        for tensor in item["tensors"]
+    ]).to(device)
+    with torch.inference_mode():
+        embeddings = encoder(tensors)
+        if embeddings.shape[1] != checkpoint["input_dim"]:
+            raise ValueError("Classifier and GeoCLIP embedding dimensions differ")
+        probabilities = torch.softmax(classifier(embeddings), dim=1)
+        probabilities = probabilities.cpu().numpy().reshape(
+            len(prepared), len(CONDITIONS), len(countries)
+        )
+
+    records = []
+    for item, scores in zip(prepared, probabilities, strict=True):
+        baseline_class = int(scores[0].argmax())
+        for index, condition in enumerate(CONDITIONS):
+            predicted = int(scores[index].argmax())
+            records.append({
+                "id": item["id"],
+                "country": item["country"],
+                "group": item["group"],
+                "condition": condition,
+                "prediction": countries[predicted],
+                "confidence": float(scores[index, predicted]),
+                "changed": predicted != baseline_class,
+                "original_class_prob_change": float(
+                    scores[index, baseline_class] - scores[0, baseline_class]
+                ),
+                "mask_fraction": (
+                    item["mask_fraction"]
+                    if condition in ("text_removed", "random_masked") else 0.0
+                ),
+                "crop_fraction": (
+                    item["crop_fraction"] if condition != "original" else 0.0
+                ),
+            })
+    return records
+
+
 def main():
+    """
+    Input:
+        None: CLI paths and masking configuration.
+    Output:
+        result: Writes prediction comparisons and pilot metrics.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--w3-dir", type=Path, default=Path("output/ocr_balanced"))
+    parser.add_argument("--w3-dir", type=Path, default=Path("output/ocr_500k"))
     parser.add_argument("--split", default="train")
-    parser.add_argument("--checkpoint", type=Path, default=Path("output/baselines/country_mlp.pt"))
+    parser.add_argument(
+        "--checkpoint", type=Path,
+        default=Path("output/baselines/country_mlp.pt"),
+    )
     parser.add_argument("--output-dir", type=Path, default=Path("output/masking_pilot"))
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--device", choices=("cpu", "cuda"),
+        default="cuda" if torch.cuda.is_available() else "cpu",
+    )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--mask-padding", type=int, default=0)
+    parser.add_argument("--mask-padding", type=int, default=3)
+    parser.add_argument("--crop-margin", type=float, default=0.03)
+    parser.add_argument("--edge-fraction", type=float, default=0.15)
     parser.add_argument("--batch-size", type=int, default=32)
     args = parser.parse_args()
-    if args.device == "cuda" and not torch.cuda.is_available():
-        parser.error("CUDA is not available; use --device cpu")
-    if args.batch_size < 1 or args.mask_padding < 0:
-        parser.error("batch size must be positive; padding must be non-negative")
 
-    src = args.w3_dir / args.split
-    sample = pd.read_parquet(src / "splits.parquet")
-    boxes = load_boxes(src / "boxes.json")
-    box_map = {b.image_id: b for b in boxes}
-    if len(box_map) != len(boxes) or sample.id.astype(str).duplicated().any():
-        raise ValueError("duplicate image IDs in W3 sample or boxes")
-    if not set(sample.id.astype(str)).issubset(box_map):
-        raise ValueError("OCR boxes missing for some W3 images")
-    if not {"id", "image_path", "country", "has_text"}.issubset(sample.columns):
-        raise ValueError("W3 splits.parquet missing required columns")
+    if args.device == "cuda" and not torch.cuda.is_available():
+        parser.error("CUDA unavailable; use --device cpu")
+    if args.batch_size < 1 or args.mask_padding < 0:
+        parser.error("batch size must be positive and mask padding nonnegative")
+
+    source = args.w3_dir / args.split
+    sample = pd.read_parquet(source / "splits.parquet")
+    annotations = load_ocr_detections(source / "ocr_text.json")
+    if not {"id", "image_path", "country"}.issubset(sample.columns):
+        raise ValueError("splits.parquet is missing id, image_path or country")
+    if sample.id.astype(str).duplicated().any():
+        raise ValueError("duplicate image IDs in sample")
 
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     countries = checkpoint["countries"]
@@ -71,88 +156,90 @@ def main():
     classifier = classifier.to(args.device).eval()
     encoder = load_geo_encoder(args.device).eval()
 
-    # Preserve rows in deterministic order. Random masks are seeded per run and
-    # generated exactly once per image, regardless of model batching.
-    rng = np.random.default_rng(args.seed)
-    records, prepared = [], []
-    skipped_masks = []
+    records = []
+    batch = []
     for row in sample.itertuples(index=False):
         image_id = str(row.id)
-        with Image.open(C.OSV5M / row.image_path) as opened:
+        if image_id not in annotations:
+            raise ValueError(f"Missing OCR annotations for image {image_id}")
+        path = C.OSV5M / str(row.image_path)
+        with Image.open(path) as opened:
             image = np.asarray(opened.convert("RGB"))
-        h, w = image.shape[:2]
-        item = box_map[image_id]
-        if (item.width, item.height) != (w, h):
-            raise ValueError(f"OCR box dimensions don't match image: {image_id}")
-        text_mask = boxes_to_mask(w, h, item.boxes, padding=args.mask_padding)
-        detected = bool(item.boxes)
-        if detected != bool(row.has_text):
-            raise ValueError(f"OCR label and boxes disagree for {image_id}")
-        random_mask = random_area_matched_mask(text_mask, rng)
-        if random_mask.sum() != text_mask.sum():
-            skipped_masks.append(image_id)
-            continue
-        variants = [image, apply_blackout(image, text_mask), apply_blackout(image, random_mask)]
-        prepared.append((image_id, str(row.country) if pd.notna(row.country) else "",
-                         "with_text" if detected else "without_text",
-                         (0.0, float(text_mask.mean()), float(random_mask.mean())),
-                         [image_transforms(Image.fromarray(variant)) for variant in variants]))
-
-    if not prepared:
-        raise ValueError("No images could be evaluated with area-matched random masks")
-
-    predictions = []
-    for offset in range(0, len(prepared), args.batch_size):
-        batch = prepared[offset:offset + args.batch_size]
-        tensors = torch.stack([tensor for *_, variants in batch for tensor in variants]).to(args.device)
-        with torch.inference_mode():
-            embeddings = encoder(tensors)
-            if embeddings.shape[1] != checkpoint["input_dim"]:
-                raise ValueError("W1 classifier and GeoCLIP embedding dimensions differ")
-            probabilities = torch.softmax(classifier(embeddings), dim=1).cpu().numpy()
-        predictions.extend(probabilities.reshape(len(batch), 3, len(countries)))
-
-    for (image_id, country, group, mask_areas, _), probs in zip(prepared, predictions, strict=True):
-        baseline_class = int(probs[0].argmax())
-        for index, condition in enumerate(("original", "text_masked", "random_masked")):
-            predicted = int(probs[index].argmax())
-            records.append({
-                "id": image_id, "country": country, "group": group,
-                "condition": condition, "prediction": countries[predicted],
-                "confidence": float(probs[index, predicted]),
-                "changed": predicted != baseline_class,
-                "original_class_prob_change": float(probs[index, baseline_class] - probs[0, baseline_class]),
-                "mask_fraction": mask_areas[index],
-            })
+        variants = crop_and_mask_variants(
+            image, annotations[image_id], seed=stable_seed(image_id, args.seed),
+            mask_padding=args.mask_padding, crop_margin=args.crop_margin,
+            edge_fraction=args.edge_fraction,
+        )
+        height, width = image.shape[:2]
+        crop_fraction = (variants["top_pixels"] + variants["bottom_pixels"]) / height
+        cropped_pixels = variants["cropped"].shape[0] * variants["cropped"].shape[1]
+        mask_fraction = variants["text_mask_pixels"] / cropped_pixels
+        batch.append({
+            "id": image_id,
+            "country": str(row.country) if pd.notna(row.country) else "",
+            "group": "with_text" if annotations[image_id] else "without_text",
+            "mask_fraction": mask_fraction,
+            "crop_fraction": crop_fraction,
+            "tensors": [
+                image_transforms(Image.fromarray(variants[condition]))
+                for condition in CONDITIONS
+            ],
+        })
+        if len(batch) >= args.batch_size:
+            records.extend(evaluate_batch(
+                batch, encoder, classifier, checkpoint, countries, args.device
+            ))
+            batch.clear()
+    if batch:
+        records.extend(evaluate_batch(
+            batch, encoder, classifier, checkpoint, countries, args.device
+        ))
+    if not records:
+        raise ValueError("No images were evaluated")
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     detail = pd.DataFrame(records)
     detail.to_csv(args.output_dir / "predictions.csv", index=False)
     summary = metrics(detail)
     summary.to_csv(args.output_dir / "comparison.csv", index=False)
-    (args.output_dir / "metrics.json").write_text(summary.to_json(orient="records", indent=2))
-    (args.output_dir / "skipped_masks.json").write_text(json.dumps(skipped_masks, indent=2))
-    config = {"w3_dir": str(src), "checkpoint": str(args.checkpoint), "device": args.device,
-              "seed": args.seed, "mask_padding": args.mask_padding, "batch_size": args.batch_size,
-              "mask_method": "blackout", "random_method": "random relocated connected-region bounding rectangles, 100 attempts",
-              "encoder": "GeoCLIP image_encoder", "n_images": len(prepared),
-              "n_images_requested": len(sample), "n_skipped_masks": len(skipped_masks),
-              "n_countries": len(countries)}
-    (args.output_dir / "config.json").write_text(json.dumps(config, indent=2))
+    (args.output_dir / "metrics.json").write_text(
+        summary.to_json(orient="records", indent=2), encoding="utf-8"
+    )
+    config = {
+        "source": str(source),
+        "checkpoint": str(args.checkpoint),
+        "seed": args.seed,
+        "mask_padding": args.mask_padding,
+        "crop_margin": args.crop_margin,
+        "edge_fraction": args.edge_fraction,
+        "batch_size": args.batch_size,
+        "conditions": CONDITIONS,
+        "control_note": "random masks share the metatext crop with text removal",
+        "n_images": len(sample),
+    }
+    (args.output_dir / "config.json").write_text(
+        json.dumps(config, indent=2), encoding="utf-8"
+    )
 
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
-    conditions = ("original", "text_masked", "random_masked")
-    for ax, metric, title in zip(axes, ("accuracy", "prediction_change_rate"),
-                                 ("Country accuracy", "Predictions changed vs original")):
+    for axis, metric, heading in zip(
+        axes,
+        ("accuracy", "prediction_change_rate"),
+        ("Country accuracy", "Prediction changes vs original"),
+        strict=True,
+    ):
         for group in ("with_text", "without_text"):
-            sub = summary[summary.group == group].set_index("condition")
-            values = [sub.loc[c, metric] if c in sub.index else float("nan") for c in conditions]
-            ax.plot(conditions, values, marker="o", label=group)
-        ax.set_title(title)
-        ax.set_ylabel("Rate")
-        ax.set_ylim(0, 1)
-        ax.tick_params(axis="x", rotation=20)
-        ax.legend()
+            part = summary[summary.group == group].set_index("condition")
+            values = [
+                part.loc[c, metric] if c in part.index else float("nan")
+                for c in CONDITIONS
+            ]
+            axis.plot(CONDITIONS, values, marker="o", label=group)
+        axis.set_title(heading)
+        axis.set_ylabel("Rate")
+        axis.set_ylim(0, 1)
+        axis.tick_params(axis="x", rotation=20)
+        axis.legend()
     fig.tight_layout()
     fig.savefig(args.output_dir / "comparison.png", dpi=160)
     plt.close(fig)
