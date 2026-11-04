@@ -553,7 +553,8 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
                            crop_margin=0.03, edge_fraction=0.15,
                            random_attempts=100, refine_labels=True,
                            horizontal_gap_fraction=0.12,
-                           vertical_gap_fraction=0.06):
+                           vertical_gap_fraction=0.06,
+                           generate_random=True):
     """
     Input:
         image: RGB NumPy image (height, width, 3).
@@ -566,6 +567,7 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
         refine_labels: Whether to refine mixed OCR labels before masking.
         horizontal_gap_fraction: Horizontal proximity threshold.
         vertical_gap_fraction: Vertical proximity threshold.
+        generate_random: Whether to generate random-mask control images.
     Output:
         result: Image variants, crop bounds, and mask statistics.
     """
@@ -604,27 +606,38 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
         boxes,
         padding=mask_padding,
     )
-    rectangles = _padded_rectangles(
-        cropped.shape[1], cropped.shape[0], boxes, mask_padding
-    )
-    random_mask, random_boxes = random_rectangular_mask(
-        cropped.shape[1], cropped.shape[0], rectangles,
-        seed=seed, attempts=random_attempts,
-    )
+    random_mask = None
+    random_boxes = []
+    if generate_random:
+        rectangles = _padded_rectangles(
+            cropped.shape[1], cropped.shape[0], boxes, mask_padding
+        )
+        random_mask, random_boxes = random_rectangular_mask(
+            cropped.shape[1], cropped.shape[0], rectangles,
+            seed=seed, attempts=random_attempts,
+        )
     return {
         "original": image.copy(),
         "refined_detections": classified,
         "label_changes": changes,
         "cropped": cropped,
         "text_removed": apply_blackout(cropped, text_mask),
-        "random_masked": apply_blackout(cropped, random_mask),
+        "random_masked": (
+            apply_blackout(cropped, random_mask)
+            if random_mask is not None else None
+        ),
         "crop_xyxy": crop["crop_xyxy"],
         "mask_xyxy": [box["xyxy"] for box in boxes],
         "top_pixels": crop["top_pixels"],
         "bottom_pixels": crop["bottom_pixels"],
         "text_mask_pixels": int(text_mask.sum()),
-        "random_mask_pixels": int(random_mask.sum()),
-        "random_mask_complete": bool(random_mask.sum() == text_mask.sum()),
+        "random_mask_pixels": (
+            int(random_mask.sum()) if random_mask is not None else None
+        ),
+        "random_mask_complete": (
+            bool(random_mask.sum() == text_mask.sum())
+            if random_mask is not None else None
+        ),
         "random_mask_boxes_xyxy": random_boxes,
         "remaining_metatext_count": len(crop["remaining_metatext"]),
     }

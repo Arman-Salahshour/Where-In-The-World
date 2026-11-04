@@ -1,6 +1,7 @@
 """Generate reproducible metatext crops and scene-text masking controls."""
 
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 
@@ -50,6 +51,9 @@ def main():
     parser.add_argument("--horizontal-gap-fraction", type=float, default=0.12)
     parser.add_argument("--vertical-gap-fraction", type=float, default=0.06)
     parser.add_argument("--no-refine-labels", action="store_true")
+    parser.add_argument("--text-only", action="store_true")
+    parser.add_argument("--only-text-images", action="store_true")
+    parser.add_argument("--expected-images", type=int, default=None)
     args = parser.parse_args()
 
     source_dir = C.OUTPUT_DIR / args.output_name / args.split
@@ -61,7 +65,23 @@ def main():
     if frame["id"].astype(str).duplicated().any():
         raise ValueError("duplicate image IDs in splits.parquet")
 
+    # Step 1: Select existing OCR-positive images without resampling.
+    if args.only_text_images:
+        text_ids = {
+            image_id
+            for image_id, image_detections in detections.items()
+            if image_detections
+        }
+        frame = frame.loc[frame["id"].astype(str).isin(text_ids)].copy()
+        print(f"Selected {len(frame)} existing text images", flush=True)
+
+    if args.expected_images is not None and len(frame) != args.expected_images:
+        raise ValueError(
+            f"Expected {args.expected_images} images, found {len(frame)}"
+        )
+
     records = []
+    counts = Counter()
     for row in tqdm(frame.itertuples(index=False), total=len(frame), desc="Mask images"):
         image_id = str(row.id)
         if image_id not in detections:
@@ -81,14 +101,37 @@ def main():
             refine_labels=not args.no_refine_labels,
             horizontal_gap_fraction=args.horizontal_gap_fraction,
             vertical_gap_fraction=args.vertical_gap_fraction,
+            generate_random=not args.text_only,
         )
         paths = {}
         # Original images remain in their existing source directory.
-        for condition in ("text_removed", "random_masked"):
+        conditions = ("text_removed",) if args.text_only else (
+            "text_removed", "random_masked"
+        )
+        for condition in conditions:
             target = destination / condition / f"{image_id}.jpg"
             save_variant(result[condition], target)
             paths[f"{condition}_path"] = str(target)
+
+        refined = result["refined_detections"]
+        has_metatext = any(d.get("is_metatext", False) for d in refined)
+        has_scene_text = any(not d.get("is_metatext", False) for d in refined)
+        if has_metatext and has_scene_text:
+            category = "both"
+        elif has_metatext:
+            category = "metatext_only"
+        elif has_scene_text:
+            category = "scene_text_only"
+        else:
+            category = "no_text"
+        counts[category] += 1
+        if result["top_pixels"] or result["bottom_pixels"]:
+            counts["cropped_images"] += 1
+        if result["text_mask_pixels"]:
+            counts["box_masked_images"] += 1
+
         records.append({
+            "refined_category": category,
             "id": image_id,
             "original_path": str(image_path),
             **paths,
@@ -113,6 +156,7 @@ def main():
     (destination / "config.json").write_text(
         json.dumps({
             "source": str(source_dir),
+            "only_text_images": args.only_text_images,
             "seed": args.seed,
             "mask_padding": args.mask_padding,
             "crop_margin": args.crop_margin,
@@ -121,15 +165,39 @@ def main():
             "refinement_rule": "image_level_nearby_meta_scene_all_meta_else_all_scene",
             "horizontal_gap_fraction": args.horizontal_gap_fraction,
             "vertical_gap_fraction": args.vertical_gap_fraction,
-            "conditions": ["original", "text_removed", "random_masked"],
+            "conditions": (
+                ["original", "text_removed"] if args.text_only
+                else ["original", "text_removed", "random_masked"]
+            ),
             "control_note": (
-                "random rectangular masks share the metatext crop; "
+                "Random controls were not generated."
+                if args.text_only else
+                "Random rectangular masks share the metatext crop; "
                 "exclude records with random_mask_complete=false from "
                 "paired random-control evaluations"
             ),
         }, indent=2), encoding="utf-8"
     )
-    print(f"Saved {len(records)} masked image pairs under {destination}")
+    summary = {
+        "total_images": len(records),
+        "refined_categories": {
+            category: counts[category]
+            for category in (
+                "metatext_only", "scene_text_only", "no_text", "both"
+            )
+        },
+        "images_with_metatext_tags": (
+            counts["metatext_only"] + counts["both"]
+        ),
+        "cropped_images": counts["cropped_images"],
+        "box_masked_images": counts["box_masked_images"],
+        "random_controls_generated": not args.text_only,
+    }
+    (destination / "masking_summary.json").write_text(
+        json.dumps(summary, indent=2), encoding="utf-8"
+    )
+    print(json.dumps(summary, indent=2), flush=True)
+    print(f"Saved {len(records)} masked images under {destination}")
 
 
 if __name__ == "__main__":

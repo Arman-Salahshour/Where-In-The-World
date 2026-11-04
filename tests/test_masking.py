@@ -677,3 +677,30 @@ def test_before_after_comparisons_are_saved(tmp_path, monkeypatch):
     assert (destination / "comparison_sheet.png").is_file()
     assert (destination / "label_refinement_report.json").is_file()
 
+
+
+def test_text_only_mode_does_not_create_random_controls():
+    """
+    Input:
+        None: Synthetic RGB image with one detected scene-text box.
+    Output:
+        result: Text masking works without generating a random variant.
+    """
+    image = np.full((64, 96, 3), 255, dtype=np.uint8)
+    detections = [
+        {"xyxy": [12, 20, 34, 30], "is_metatext": False},
+    ]
+
+    result = crop_and_mask_variants(
+        image,
+        detections,
+        generate_random=False,
+    )
+
+    assert result["text_mask_pixels"] > 0
+    assert result["random_masked"] is None
+    assert result["random_mask_pixels"] is None
+    assert result["random_mask_complete"] is None
+    assert result["random_mask_boxes_xyxy"] == []
+    assert np.all(result["text_removed"][22, 14] == 0)
+    assert np.all(image[22, 14] == 255)
