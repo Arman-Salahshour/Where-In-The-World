@@ -5,7 +5,7 @@ IN5310 final project, group 07. Probabilistic and explainable visual geolocation
 ## Run
 
 ```bash
-make          # sets up .venv; lint, tests, tiny sample, embeddings, baselines, results table + world map
+make          # sets up .venv; lint and tests
 make test     # tests only
 make lint     # ruff check and format check
 make format   # auto-fix with ruff
@@ -40,43 +40,59 @@ All three read the same stored embeddings and write the same result format, see 
 
 ## Data and embeddings
 
-`make` builds a tiny seeded sample and embeds it; both steps are skipped when their output exists.
+The embeddings of all OSV-5M images are made once on Fox, in two steps. After that every component only loads them.
 
 ```bash
- # 100 / 25 / 25 images, seed 42, shard 00
-make data      
-# -B forces a rebuild with another size                                   
-make -B data N_TRAIN=4000 N_VAL=1000 N_TEST=1000   
-# GPU node recommended, CPU works for the tiny sample
-make embeddings
+# 1. Embed: one task per image shard (98 train + 5 test, ~50k images each), ~10 min on one GPU each
+sbatch --array=0-102%10 scripts/data/embed_shards.sbatch
+# 2. Splits: once all 103 shards exist (CPU job, reads train.csv, downloads the test zips)
+python scripts/data/make_splits.py
 ```
 
-- `src/data.py` reads only what the sample needs from the Hub: the index of the image zip, the
-  sampled images, and the CSV rows of that shard (streamed, cached in `input/osv5m/`). Zips or
-  CSVs already in `input/osv5m/` are used instead, so for large samples download the zips first
-  (`data.download_images`). `INPUT_DIR` moves the data folder.
-- train/val are split by Mapillary `sequence` (no near-duplicates across them), test comes from
-  the official test set. Same seed and shards give the same sample.
-- Output: `input/osv5m/images/sample/{train,val,test}/<id>.jpg`, `.../sample/splits.parquet`
-  (all metadata), and `output/embeddings/geoclip.npz`, an `EmbeddingSet` with all three splits,
-  plus `geoclip.json` (encoder, preprocessing, runtime per image).
+On Fox: `module load Python/3.11.5-GCCcore-13.2.0`, and set `INPUT_DIR` and `OUTPUT_DIR`
+(`/fp/projects01/ec674/jannikr/large/{input,output}`). `make` does not build the data, it only checks
+that `output/embeddings/splits.parquet` exists.
+
+**How it works**
+
+- `embed_shards.py` downloads one image zip, embeds every image with the frozen GeoCLIP encoder
+  (512-d, float16) and deletes the zip again, so storage stays small. Result:
+  `output/embeddings/shards/<split>_<NN>.npz` with `ids` and `embeddings`. Finished shards are skipped.
+- `make_splits.py` decides the splits afterwards, from the metadata only, and writes
+  `output/embeddings/splits.parquet` (`id`, `split`, `rank`, `latitude`, `longitude`, `country`,
+  `sequence`, and `image_path` for test images):
+  - **test**: the official OSV-5M test set (210,122 images).
+  - **val**: whole Mapillary one image from each of 20k different sequences, fixed.
+  - **train**: the rest of the train pool, without every image closer than 1 km to a val image
+    (126,532 removed). 4,748,152 images.
+  - `rank` is a seeded shuffle inside each split. `rank < N` is the first N images, and a smaller
+    train set is always contained in a larger one (`C.TRAIN_SIZES`, data scaling study).
+- Only test images are kept as images, as `input/osv5m/images/test/NN.zip` (`image_path` is
+  `images/test/NN.zip::member`, read without extracting). Train and val exist as embeddings only.
+- Fair comparison: all models are scored on the same first `C.N_EVAL` (2,000) val and test images.
 
 ```python
-import constants as C
-import interfaces as I
-from data import load_splits, make_loader
-from encoder import load_geo_encoder
+import g07.constants as C
+from g07.data.embeddings import load_embedding_set
+from g07.data.encoder import load_geo_encoder
+from g07.data.osv5m import load_splits, make_loader, read_image
 
-emb = I.EmbeddingSet.load(C.EMBEDDINGS_PATH)
+# the first N images of each split (None = all); only these rows are read into memory
+data = load_embedding_set(100_000, n_val=C.N_EVAL, n_test=C.N_EVAL)
 # ids, embeddings, lat, lon, country
-train = emb.select("train")
-# extra labels: sequence, drive_side, ...
+train = data.select("train")
+# extra labels: sequence, rank, ...
 meta = load_splits().set_index("id").loc[train.ids]
-# (images (B, 3, 224, 224) in [0, 1], ids)
+# test images only: (images (B, 3, 224, 224) in [0, 1], ids)
 loader = make_loader(load_splits(), "test")
+# one test image as a PIL image
+image = read_image(load_splits().query("split == 'test'").image_path.iloc[0])
 # frozen; CLIP normalization is inside
 encoder = load_geo_encoder()
 ```
+
+`load_embedding_set` raises an error if a requested embedding is missing, so a broken split never
+passes silently.
 
 Images are never normalized outside `GeoEncoder`, so attribution works on plain pixels:
 `x.requires_grad_(True)`, then `encoder(x)` and backprop to `x`.
@@ -106,13 +122,13 @@ step. Read that if you want to know why something is done the way it is.
 ```bash
 # 5 seeded test images, GPU recommended
 make explain
-# more images               
+# more images
 make explain N_EXPLAIN=50
-# other options: --help  
-python scripts/run_explain.py --method grad_x_input --no-dino  
+# other options: --help
+python scripts/run_explain.py --method grad_x_input --no-dino
 ```
 
-It builds data, embeddings, and the head first if they are missing. The first run downloads
+It needs the splits (see Data and emebeddings) and builds the head first if it is missing. The first run downloads
 Grounding DINO (~700 MB), so set `HF_HOME` somewhere with space on your work space.
 
 Output in `output/explain/`:
@@ -132,7 +148,7 @@ image. GPU jobs on Fox: activate the venv, then `sbatch scripts/explain_job.sh <
 
 ```bash
 # A3: the subset; rerun whenever the head is retrained
-make explain-ids EXPLAIN_EMBEDDINGS=/fp/projects01/ec674/g07_shared/geoclip_500k/geoclip.npz
+make explain-ids
 # A5: maps of grad, SmoothGrad, IG, Shapley + deletion/insertion (dry run first: --n-images 64)
 python scripts/run_faithfulness.py
 # A6: mean-map and class sanity checks, on the A5 maps
@@ -166,15 +182,13 @@ print(res["auc_del"], rand["auc_del"], res["auc_ins"], rand["auc_ins"])
 Cue boxes for one image:
 
 ```python
-from PIL import Image
+   from g07.data.osv5m import load_splits, read_image
+   from g07.explain.cues import detect_cues, load_dino
 
-import g07.constants as C
-from g07.explain.cues import detect_cues, load_dino
-
-processor, dino = load_dino()
-meta = load_splits().set_index("id")
-img = Image.open(C.OSV5M / meta.loc[ids[0], "image_path"]).convert("RGB")
-boxes = detect_cues(img, ids[0], processor, dino)  # J1 ImageBoxes
+   processor, dino = load_dino()
+   meta = load_splits().set_index("id")
+   img = read_image(meta.loc[ids[0], "image_path"]).convert("RGB")
+   boxes = detect_cues(img, ids[0], processor, dino)  # J1 ImageBoxes
 ```
 
 ### Things to know

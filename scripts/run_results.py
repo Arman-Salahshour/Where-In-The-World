@@ -12,17 +12,16 @@ import os
 from dataclasses import asdict
 from pathlib import Path
 
-# a script never shows plots, and a Jupyter kernel may export an inline backend
 os.environ["MPLBACKEND"] = "Agg"
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
-from PIL import Image  # noqa: E402
 
 import g07.constants as C  # noqa: E402
 import g07.interfaces as I  # noqa: E402
-from g07.data.osv5m import load_splits  # noqa: E402
+from g07.data.embeddings import load_embedding_set  # noqa: E402
+from g07.data.osv5m import load_splits, read_image  # noqa: E402
 from g07.evaluation import evaluate_predictions  # noqa: E402
 from g07.location.knn import KnnPredictor  # noqa: E402
 from g07.maps import plot_prediction_map  # noqa: E402
@@ -34,7 +33,8 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--embeddings", type=Path, default=C.EMBEDDINGS_PATH)
+    parser.add_argument("--n-train", type=int, default=100_000)
+    parser.add_argument("--n-eval", type=int, default=C.N_EVAL)
     parser.add_argument("--baselines-dir", type=Path, default=C.OUTPUT_DIR / "baselines")
     parser.add_argument("--out-dir", type=Path, default=C.OUTPUT_DIR / "results")
     parser.add_argument("--k", type=int, default=20, help="neighbours of the kNN placeholder")
@@ -44,7 +44,7 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. A placeholder on val and test
-    emb = I.EmbeddingSet.load(args.embeddings)
+    emb = load_embedding_set(args.n_train, n_val=args.n_eval, n_test=args.n_eval)
     knn = KnnPredictor(emb.select("train"), k=args.k)
     rows = []
     for split in ("val", "test"):
@@ -81,12 +81,11 @@ def main():
 
     locations = np.stack([emb.lat, emb.lon], axis=1)
     locations = locations[np.isfinite(locations).all(axis=1)]
-    image_path = C.OSV5M / load_splits().set_index("id").loc[image_id, "image_path"]
+    image_path = load_splits().set_index("id").loc[image_id, "image_path"]
 
     fig = Figure(figsize=(15, 4.6))
     ax_img, ax_map = fig.subplots(1, 2, gridspec_kw={"width_ratios": [1, 2.4]})
-    with Image.open(image_path) as source:
-        ax_img.imshow(source.convert("RGB"))
+    ax_img.imshow(read_image(image_path).convert("RGB"))
     ax_img.axis("off")
     ax_img.set_title(f"test image {image_id} ({test.country[i] or 'unknown country'})")
 
