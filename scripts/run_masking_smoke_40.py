@@ -1,4 +1,4 @@
-"""Run a 40-image masking smoke test grouped by OCR region type."""
+"""Run a 40-image masking smoke test grouped by refined OCR labels."""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ from PIL import ImageDraw
 from PIL import ImageFont
 
 import g07.constants as C
+from g07.masking import refine_metatext_labels
 
 
 GROUPS = (
@@ -41,11 +42,20 @@ def classify_detections(detections):
     return "no_text"
 
 
-def select_images(source_dir, number_per_group):
+def select_images(
+    source_dir,
+    number_per_group,
+    horizontal_gap_fraction=0.12,
+    vertical_gap_fraction=0.06,
+    edge_fraction=0.15,
+):
     """
     Input:
         source_dir: OCR sample directory with splits.parquet and ocr_text.json.
         number_per_group: Number of downloaded images required per category.
+        horizontal_gap_fraction: Horizontal proximity limit relative to width.
+        vertical_gap_fraction: Vertical proximity limit relative to height.
+        edge_fraction: Edge fraction passed to the refinement function.
     Output:
         selected: Mapping of categories to selected image records.
     """
@@ -64,12 +74,24 @@ def select_images(source_dir, number_per_group):
         record = annotations_by_id.get(image_id)
         if record is None:
             continue
-        group = classify_detections(record["detections"])
-        if len(selected[group]) >= number_per_group:
-            continue
         image_path = C.OSV5M / str(row["image_path"])
         if not image_path.is_file():
             continue
+        with Image.open(image_path) as opened:
+            width, height = opened.size
+
+        refined_detections, _ = refine_metatext_labels(
+            record["detections"],
+            width,
+            height,
+            horizontal_gap_fraction=horizontal_gap_fraction,
+            vertical_gap_fraction=vertical_gap_fraction,
+            edge_fraction=edge_fraction,
+        )
+        group = classify_detections(refined_detections)
+        if len(selected[group]) >= number_per_group:
+            continue
+        # Preserve original annotations; the masking script refines them itself.
         selected[group].append((row.to_dict(), record))
         used_ids.add(image_id)
         if all(len(items) == number_per_group for items in selected.values()):
@@ -180,17 +202,26 @@ def main():
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-output", default="ocr_test_18k")
-    parser.add_argument("--output-name", default="ocr_mask_smoke_40")
+    parser.add_argument("--output-name", default="ocr_mask_smoke_40_refined")
     parser.add_argument("--split", default="test")
     parser.add_argument("--per-group", type=int, default=10)
     parser.add_argument("--mask-padding", type=int, default=3)
     parser.add_argument("--crop-margin", type=float, default=0.03)
+    parser.add_argument("--edge-fraction", type=float, default=0.15)
+    parser.add_argument("--horizontal-gap-fraction", type=float, default=0.12)
+    parser.add_argument("--vertical-gap-fraction", type=float, default=0.06)
     args = parser.parse_args()
     if args.per_group < 1:
         parser.error("--per-group must be positive")
 
     source_dir = C.OUTPUT_DIR / args.source_output / args.split
-    selected = select_images(source_dir, args.per_group)
+    selected = select_images(
+        source_dir,
+        args.per_group,
+        horizontal_gap_fraction=args.horizontal_gap_fraction,
+        vertical_gap_fraction=args.vertical_gap_fraction,
+        edge_fraction=args.edge_fraction,
+    )
     write_subsets(selected, args.output_name, args.split)
 
     root = C.OUTPUT_DIR / "masked" / args.output_name / args.split
@@ -210,6 +241,12 @@ def main():
             str(args.mask_padding),
             "--crop-margin",
             str(args.crop_margin),
+            "--edge-fraction",
+            str(args.edge_fraction),
+            "--horizontal-gap-fraction",
+            str(args.horizontal_gap_fraction),
+            "--vertical-gap-fraction",
+            str(args.vertical_gap_fraction),
         ]
         print(f"Processing {group}: {len(selected[group])} images", flush=True)
         subprocess.run(command, check=True)
