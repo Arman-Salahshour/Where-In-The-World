@@ -6,7 +6,7 @@ Columns: id, split, rank, latitude, longitude, country, sequence, image_path.
   test   the official test images (own pool, already separated from train by OSV-5M).
          rank = position in a seeded shuffle, rank < N_TEST_SMALL is the small test set.
          image_path = 'images/test/NN.zip::member' (the test zips stay on disk)
-  val    whole image sequences taken from the train pool, fixed size, never part of train
+  val    one image from each of 20k different sequences, fixed size, never part of train
   train  the rest of the train pool, minus a gap of --val-gap-km around the val images.
          rank = position in a seeded shuffle, so rank < N is a nested train set of size N
 """
@@ -35,12 +35,9 @@ def read_split_metadata(split):
 
 
 def choose_val(pool, n_val, rng):
-    """Whole sequences, so no near duplicate of a val image can be in train."""
-    sequences = pool.sequence.drop_duplicates().to_numpy()
-    rng.shuffle(sequences)
-    sizes = pool.sequence.value_counts().reindex(sequences).to_numpy()
-    enough = np.searchsorted(np.cumsum(sizes), n_val) + 1
-    return pool[pool.sequence.isin(sequences[:enough])]
+    """n_val random images from n_val different sequences (one image per sequence)."""
+    shuffled_pool = pool.iloc[rng.permutation(len(pool))]
+    return shuffled_pool.drop_duplicates("sequence").head(n_val)
 
 
 def drop_near(train, val, gap_km):
@@ -78,7 +75,7 @@ def main():
 
     pool = read_split_metadata("train")
     val = choose_val(pool, args.n_val, np.random.default_rng(args.seed))
-    train = pool[~pool.id.isin(val.id)]
+    train = pool[~pool.sequence.isin(val.sequence)]
     if args.val_gap_km > 0:
         n_before = len(train)
         train = drop_near(train, val, args.val_gap_km)

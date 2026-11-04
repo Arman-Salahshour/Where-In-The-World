@@ -23,7 +23,7 @@ SHARD_DIR = OUTPUT_DIR / "embeddings" / "shards"  # one .npz per shard: ids + fl
 SHARD_SPLITS_PATH = OUTPUT_DIR / "embeddings" / "splits.parquet"  # id -> split, rank, labels
 
 # Split sizes, fixed once by scripts/data/make_splits.py
-N_VAL_FIXED = 20_000  # val size, taken as whole sequences, so the real size is only close to this
+N_VAL_FIXED = 20_000  # val size, exactlyt this many
 # train images closer than this to any val image are dropped (as OSV-5M does for test)
 VAL_GAP_KM = 1.0
 
