@@ -1,271 +1,221 @@
-"""Evaluate original, cropped, OCR-masked, and random-masked geolocation images."""
+"""Run a 40-image masking smoke test grouped by OCR region type."""
 
 import argparse
 import json
+import subprocess
+import sys
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
-import torch
 from PIL import Image
+from PIL import ImageDraw
+from PIL import ImageFont
 
 import g07.constants as C
-from g07.data.encoder import load_geo_encoder
-from g07.data.osv5m import image_transforms
-from g07.masking import crop_and_mask_variants
-from g07.models.baselines import MLP
-
-from apply_ocr_masks import load_ocr_detections
-from apply_ocr_masks import stable_seed
 
 
-CONDITIONS = ("original", "cropped", "text_removed", "random_masked")
+GROUPS = (
+    "metatext_only",
+    "scene_text_only",
+    "both",
+    "no_text",
+)
 
 
-def metrics(frame):
+def classify_detections(detections):
     """
     Input:
-        frame: Long-form predictions for each masking condition.
+        detections: OCR detection dictionaries containing is_metatext flags.
     Output:
-        summary: Per-group metrics comparing masking conditions.
+        category: One of metatext_only, scene_text_only, both, or no_text.
     """
-    output = []
-    for (group, condition), part in frame.groupby(
-        ["group", "condition"], sort=False
-    ):
-        labeled = part[part["country"].notna() & (part["country"] != "")]
-        output.append({
-            "group": group,
-            "condition": condition,
-            "n_images": len(part),
-            "n_labeled": len(labeled),
-            "accuracy": (
-                float((labeled.prediction == labeled.country).mean())
-                if len(labeled) else None
-            ),
-            "prediction_change_rate": float(part.changed.mean()),
-            "mean_original_class_probability_change": float(
-                part.original_class_prob_change.mean()
-            ),
-            "mean_mask_fraction": float(part.mask_fraction.mean()),
-            "mean_crop_fraction": float(part.crop_fraction.mean()),
-        })
-    return pd.DataFrame(output)
+    has_metatext = any(item["is_metatext"] for item in detections)
+    has_scene_text = any(not item["is_metatext"] for item in detections)
+
+    if has_metatext and has_scene_text:
+        return "both"
+    if has_metatext:
+        return "metatext_only"
+    if has_scene_text:
+        return "scene_text_only"
+    return "no_text"
 
 
-def evaluate_batch(prepared, encoder, classifier, checkpoint, countries, device):
+def select_images(source_dir, number_per_group):
     """
     Input:
-        prepared: Items holding four image-transformed masking conditions.
-        encoder: GeoCLIP image encoder.
-        classifier: Trained country classifier.
-        checkpoint: Baseline parameters, including embedding dimension.
-        countries: Country labels corresponding to prediction scores.
-        device: Torch inference device.
+        source_dir: OCR sample directory with splits.parquet and ocr_text.json.
+        number_per_group: Number of downloaded images required per category.
     Output:
-        records: Long-form model predictions for the batch.
+        selected: Mapping of categories to selected image records.
     """
-    tensors = torch.stack([
-        tensor
-        for item in prepared
-        for tensor in item["tensors"]
-    ]).to(device)
-    with torch.inference_mode():
-        embeddings = encoder(tensors)
-        if embeddings.shape[1] != checkpoint["input_dim"]:
-            raise ValueError("Classifier and GeoCLIP embedding dimensions differ")
-        probabilities = torch.softmax(classifier(embeddings), dim=1)
-        probabilities = probabilities.cpu().numpy().reshape(
-            len(prepared), len(CONDITIONS), len(countries)
+    frame = pd.read_parquet(source_dir / "splits.parquet")
+    annotations = json.loads((source_dir / "ocr_text.json").read_text(encoding="utf-8"))
+    annotations_by_id = {
+        str(record["image_id"]): record for record in annotations
+    }
+    selected = {group: [] for group in GROUPS}
+    used_ids = set()
+
+    for _, row in frame.iterrows():
+        image_id = str(row["id"])
+        if image_id in used_ids:
+            continue
+        record = annotations_by_id.get(image_id)
+        if record is None:
+            continue
+        group = classify_detections(record["detections"])
+        if len(selected[group]) >= number_per_group:
+            continue
+        image_path = C.OSV5M / str(row["image_path"])
+        if not image_path.is_file():
+            continue
+        selected[group].append((row.to_dict(), record))
+        used_ids.add(image_id)
+        if all(len(items) == number_per_group for items in selected.values()):
+            break
+
+    shortages = {
+        group: len(items)
+        for group, items in selected.items()
+        if len(items) < number_per_group
+    }
+    if shortages:
+        counts = ", ".join(
+            f"{group}={len(items)}/{number_per_group}"
+            for group, items in selected.items()
+        )
+        raise RuntimeError(
+            "Insufficient already-downloaded images for the smoke test: "
+            f"{counts}. Download more test images or reduce --per-group."
         )
 
-    records = []
-    for item, scores in zip(prepared, probabilities, strict=True):
-        baseline_class = int(scores[0].argmax())
-        for index, condition in enumerate(CONDITIONS):
-            predicted = int(scores[index].argmax())
-            records.append({
-                "id": item["id"],
-                "country": item["country"],
-                "group": item["group"],
-                "condition": condition,
-                "prediction": countries[predicted],
-                "confidence": float(scores[index, predicted]),
-                "changed": predicted != baseline_class,
-                "original_class_prob_change": float(
-                    scores[index, baseline_class] - scores[0, baseline_class]
-                ),
-                "mask_fraction": (
-                    item["mask_fraction"]
-                    if condition in ("text_removed", "random_masked") else 0.0
-                ),
-                "crop_fraction": (
-                    item["crop_fraction"] if condition != "original" else 0.0
-                ),
-            })
-    return records
+    return selected
+
+
+def write_subsets(selected, source_output, split):
+    """
+    Input:
+        selected: Per-group selected metadata rows and OCR annotations.
+        source_output: Name of the smoke-test output dataset.
+        split: Dataset split name.
+    Output:
+        result: Writes separate input manifests for all categories.
+    """
+    for group, items in selected.items():
+        destination = C.OUTPUT_DIR / f"{source_output}_{group}" / split
+        destination.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame([row for row, _ in items]).to_parquet(
+            destination / "splits.parquet", index=False
+        )
+        (destination / "ocr_text.json").write_text(
+            json.dumps(
+                [record for _, record in items], ensure_ascii=False, indent=2
+            ),
+            encoding="utf-8",
+        )
+
+
+def generate_comparisons(destination, group):
+    """
+    Input:
+        destination: Directory containing one group's masking outputs.
+        group: Category name for contact-sheet headings.
+    Output:
+        result: Saves per-image triptychs and one group contact sheet.
+    """
+    records = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    comparison_dir = destination / "comparisons"
+    comparison_dir.mkdir(parents=True, exist_ok=True)
+
+    panel_width = 320
+    panel_height = 220
+    label_height = 35
+    row_height = panel_height + label_height
+    labels = ("Original", "Text removed", "Random boxes")
+    font = ImageFont.load_default()
+    sheet = Image.new(
+        "RGB", (panel_width * len(labels), row_height * len(records)), "white"
+    )
+
+    for index, record in enumerate(records):
+        paths = (
+            Path(record["original_path"]),
+            Path(record["text_removed_path"]),
+            Path(record["random_masked_path"]),
+        )
+        comparison = Image.new(
+            "RGB", (panel_width * len(labels), row_height), "white"
+        )
+        draw = ImageDraw.Draw(comparison)
+
+        for column, (label, path) in enumerate(zip(labels, paths)):
+            with Image.open(path) as opened:
+                preview = opened.convert("RGB")
+                preview.thumbnail((panel_width, panel_height))
+
+            left = column * panel_width + (panel_width - preview.width) // 2
+            top = label_height + (panel_height - preview.height) // 2
+            comparison.paste(preview, (left, top))
+            draw.text(
+                (column * panel_width + 8, 8),
+                f"{label} | {record['id']}",
+                fill="black",
+                font=font,
+            )
+
+        comparison.save(comparison_dir / f"{record['id']}.png")
+        sheet.paste(comparison, (0, index * row_height))
+
+    sheet.save(destination / "mask_comparison_sheet.png")
+    print(f"{group}: {len(records)} comparisons saved to {destination}", flush=True)
 
 
 def main():
     """
     Input:
-        None: CLI paths and masking configuration.
+        None: Reads command-line options for the smoke test.
     Output:
-        result: Writes prediction comparisons and pilot metrics.
+        result: Creates four categorized, masked image datasets and comparisons.
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--w3-dir",
-        type=Path,
-        default=Path("output/ocr_test_18k"),
-    )
+    parser.add_argument("--source-output", default="ocr_test_18k")
+    parser.add_argument("--output-name", default="ocr_mask_smoke_40")
     parser.add_argument("--split", default="test")
-    parser.add_argument(
-        "--checkpoint", type=Path,
-        default=Path("output/baselines/country_mlp.pt"),
-    )
-    parser.add_argument("--output-dir", type=Path, default=Path("output/masking_pilot"))
-    parser.add_argument(
-        "--device", choices=("cpu", "cuda"),
-        default="cuda" if torch.cuda.is_available() else "cpu",
-    )
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--per-group", type=int, default=10)
     parser.add_argument("--mask-padding", type=int, default=3)
     parser.add_argument("--crop-margin", type=float, default=0.03)
-    parser.add_argument("--edge-fraction", type=float, default=0.15)
-    parser.add_argument("--horizontal-gap-fraction", type=float, default=0.12)
-    parser.add_argument("--vertical-gap-fraction", type=float, default=0.06)
-    parser.add_argument("--no-refine-labels", action="store_true")
-    parser.add_argument("--batch-size", type=int, default=32)
     args = parser.parse_args()
+    if args.per_group < 1:
+        parser.error("--per-group must be positive")
 
-    if args.device == "cuda" and not torch.cuda.is_available():
-        parser.error("CUDA unavailable; use --device cpu")
-    if args.batch_size < 1 or args.mask_padding < 0:
-        parser.error("batch size must be positive and mask padding nonnegative")
+    source_dir = C.OUTPUT_DIR / args.source_output / args.split
+    selected = select_images(source_dir, args.per_group)
+    write_subsets(selected, args.output_name, args.split)
 
-    source = args.w3_dir / args.split
-    sample = pd.read_parquet(source / "splits.parquet")
-    annotations = load_ocr_detections(source / "ocr_text.json")
-    if not {"id", "image_path", "country"}.issubset(sample.columns):
-        raise ValueError("splits.parquet is missing id, image_path or country")
-    if sample.id.astype(str).duplicated().any():
-        raise ValueError("duplicate image IDs in sample")
+    root = C.OUTPUT_DIR / "masked" / args.output_name / args.split
+    for group in GROUPS:
+        destination = root / group
+        command = [
+            sys.executable,
+            "-u",
+            "scripts/apply_ocr_masks.py",
+            "--split",
+            args.split,
+            "--output-name",
+            f"{args.output_name}_{group}",
+            "--output-dir",
+            str(destination),
+            "--mask-padding",
+            str(args.mask_padding),
+            "--crop-margin",
+            str(args.crop_margin),
+        ]
+        print(f"Processing {group}: {len(selected[group])} images", flush=True)
+        subprocess.run(command, check=True)
+        generate_comparisons(destination, group)
 
-    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-    countries = checkpoint["countries"]
-    classifier = MLP(checkpoint["input_dim"], len(countries))
-    classifier.load_state_dict(checkpoint["state_dict"])
-    classifier = classifier.to(args.device).eval()
-    encoder = load_geo_encoder(args.device).eval()
-
-    records = []
-    batch = []
-    incomplete_controls = 0
-    for row in sample.itertuples(index=False):
-        image_id = str(row.id)
-        if image_id not in annotations:
-            raise ValueError(f"Missing OCR annotations for image {image_id}")
-        path = C.OSV5M / str(row.image_path)
-        with Image.open(path) as opened:
-            image = np.asarray(opened.convert("RGB"))
-        variants = crop_and_mask_variants(
-            image, annotations[image_id], seed=stable_seed(image_id, args.seed),
-            mask_padding=args.mask_padding, crop_margin=args.crop_margin,
-            edge_fraction=args.edge_fraction,
-            refine_labels=not args.no_refine_labels,
-            horizontal_gap_fraction=args.horizontal_gap_fraction,
-            vertical_gap_fraction=args.vertical_gap_fraction,
-        )
-        if not variants["random_mask_complete"]:
-            incomplete_controls += 1
-            continue
-        height, width = image.shape[:2]
-        crop_fraction = (variants["top_pixels"] + variants["bottom_pixels"]) / height
-        cropped_pixels = variants["cropped"].shape[0] * variants["cropped"].shape[1]
-        mask_fraction = variants["text_mask_pixels"] / cropped_pixels
-        batch.append({
-            "id": image_id,
-            "country": str(row.country) if pd.notna(row.country) else "",
-            "group": "with_text" if annotations[image_id] else "without_text",
-            "mask_fraction": mask_fraction,
-            "crop_fraction": crop_fraction,
-            "tensors": [
-                image_transforms(Image.fromarray(variants[condition]))
-                for condition in CONDITIONS
-            ],
-        })
-        if len(batch) >= args.batch_size:
-            records.extend(evaluate_batch(
-                batch, encoder, classifier, checkpoint, countries, args.device
-            ))
-            batch.clear()
-    if batch:
-        records.extend(evaluate_batch(
-            batch, encoder, classifier, checkpoint, countries, args.device
-        ))
-    if not records:
-        raise ValueError("No images were evaluated")
-
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    detail = pd.DataFrame(records)
-    detail.to_csv(args.output_dir / "predictions.csv", index=False)
-    summary = metrics(detail)
-    summary.to_csv(args.output_dir / "comparison.csv", index=False)
-    (args.output_dir / "metrics.json").write_text(
-        summary.to_json(orient="records", indent=2), encoding="utf-8"
-    )
-    config = {
-        "source": str(source),
-        "checkpoint": str(args.checkpoint),
-        "seed": args.seed,
-        "mask_padding": args.mask_padding,
-        "crop_margin": args.crop_margin,
-        "edge_fraction": args.edge_fraction,
-        "refine_labels": not args.no_refine_labels,
-        "refinement_rule": "nearby_mixed_groups_become_metatext",
-        "horizontal_gap_fraction": args.horizontal_gap_fraction,
-        "vertical_gap_fraction": args.vertical_gap_fraction,
-        "batch_size": args.batch_size,
-        "conditions": CONDITIONS,
-        "control_note": "random masks share the metatext crop with text removal",
-        "n_images": len(sample),
-        "n_evaluated": len(records) // len(CONDITIONS),
-        "n_excluded_incomplete_random_controls": incomplete_controls,
-    }
-    (args.output_dir / "config.json").write_text(
-        json.dumps(config, indent=2), encoding="utf-8"
-    )
-
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
-    for axis, metric, heading in zip(
-        axes,
-        ("accuracy", "prediction_change_rate"),
-        ("Country accuracy", "Prediction changes vs original"),
-        strict=True,
-    ):
-        for group in ("with_text", "without_text"):
-            part = summary[summary.group == group].set_index("condition")
-            values = [
-                part.loc[c, metric] if c in part.index else float("nan")
-                for c in CONDITIONS
-            ]
-            axis.plot(CONDITIONS, values, marker="o", label=group)
-        axis.set_title(heading)
-        axis.set_ylabel("Rate")
-        axis.set_ylim(0, 1)
-        axis.tick_params(axis="x", rotation=20)
-        axis.legend()
-    fig.tight_layout()
-    fig.savefig(args.output_dir / "comparison.png", dpi=160)
-    plt.close(fig)
-    print(f"Excluded {incomplete_controls} incomplete random-box controls")
-    print(summary.to_string(index=False))
-    print("Saved results to", args.output_dir)
+    print(f"Finished {len(GROUPS) * args.per_group} images: {root}", flush=True)
 
 
 if __name__ == "__main__":
