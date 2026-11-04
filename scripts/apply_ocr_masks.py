@@ -93,16 +93,43 @@ def main():
             )
         image = load_rgb_image(image_path)
         image_seed = stable_seed(image_id, args.seed)
-        result = crop_and_mask_variants(
-            image, detections[image_id], image_seed,
-            mask_padding=args.mask_padding,
-            crop_margin=args.crop_margin,
-            edge_fraction=args.edge_fraction,
-            refine_labels=not args.no_refine_labels,
-            horizontal_gap_fraction=args.horizontal_gap_fraction,
-            vertical_gap_fraction=args.vertical_gap_fraction,
-            generate_random=not args.text_only,
-        )
+        try:
+            result = crop_and_mask_variants(
+                image, detections[image_id], image_seed,
+                mask_padding=args.mask_padding,
+                crop_margin=args.crop_margin,
+                edge_fraction=args.edge_fraction,
+                refine_labels=not args.no_refine_labels,
+                horizontal_gap_fraction=args.horizontal_gap_fraction,
+                vertical_gap_fraction=args.vertical_gap_fraction,
+                generate_random=not args.text_only,
+            )
+        except ValueError as exc:
+            # Step 2: Identify the failing image and preserve OCR diagnostics.
+            error_details = {
+                "image_id": image_id,
+                "image_path": str(image_path),
+                "image_width": int(image.shape[1]),
+                "image_height": int(image.shape[0]),
+                "original_detections": detections[image_id],
+                "crop_margin": args.crop_margin,
+                "edge_fraction": args.edge_fraction,
+                "refine_labels": not args.no_refine_labels,
+                "horizontal_gap_fraction": args.horizontal_gap_fraction,
+                "vertical_gap_fraction": args.vertical_gap_fraction,
+                "error": str(exc),
+            }
+            destination.mkdir(parents=True, exist_ok=True)
+            error_path = destination / "masking_error.json"
+            error_path.write_text(
+                json.dumps(error_details, indent=2), encoding="utf-8"
+            )
+            raise ValueError(
+                f"Masking failed for image_id={image_id}, "
+                f"path={image_path}, "
+                f"dimensions={image.shape[1]}x{image.shape[0]}. "
+                f"Diagnostics: {error_path}. Original error: {exc}"
+            ) from exc
         paths = {}
         # Original images remain in their existing source directory.
         conditions = ("text_removed",) if args.text_only else (
