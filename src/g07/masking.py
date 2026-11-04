@@ -74,6 +74,8 @@ def random_area_matched_mask(text_mask, seed=42, attempts=100):
     same area and shape as detected text regions.
 
     Attempts to avoid overlapping the original text regions.
+    If a rectangle cannot be placed, it is omitted rather than replacing it
+    with random individual pixels. Compare mask areas to check completeness.
     """
     text_mask = np.asarray(text_mask, dtype=bool)
 
@@ -248,20 +250,6 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
     random_mask = random_area_matched_mask(
         text_mask, seed=np.random.default_rng(seed), attempts=random_attempts
     )
-    random_fallback = False
-    if random_mask.sum() != text_mask.sum():
-        # A crowded image may have no room for same-shape random rectangles.
-        # Fall back to exact area matching outside text when feasible.
-        random_fallback = True
-        rng = np.random.default_rng(seed)
-        required = int(text_mask.sum())
-        available = np.flatnonzero(~text_mask)
-        if len(available) < required:
-            available = np.arange(text_mask.size)
-        chosen = rng.choice(available, size=required, replace=False)
-        random_mask = np.zeros_like(text_mask)
-        random_mask.flat[chosen] = True
-
     return {
         "original": image.copy(),
         "cropped": cropped,
@@ -273,10 +261,8 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
         "bottom_pixels": crop["bottom_pixels"],
         "text_mask_pixels": int(text_mask.sum()),
         "random_mask_pixels": int(random_mask.sum()),
-        "random_mask_fallback": random_fallback,
-        "random_mask_boxes_xyxy": (
-            mask_component_boxes(random_mask) if not random_fallback else []
-        ),
+        "random_mask_complete": bool(random_mask.sum() == text_mask.sum()),
+        "random_mask_boxes_xyxy": mask_component_boxes(random_mask),
         "remaining_metatext_count": len(crop["remaining_metatext"]),
     }
 

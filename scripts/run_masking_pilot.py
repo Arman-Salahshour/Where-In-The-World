@@ -162,6 +162,7 @@ def main():
 
     records = []
     batch = []
+    incomplete_controls = 0
     for row in sample.itertuples(index=False):
         image_id = str(row.id)
         if image_id not in annotations:
@@ -174,6 +175,9 @@ def main():
             mask_padding=args.mask_padding, crop_margin=args.crop_margin,
             edge_fraction=args.edge_fraction,
         )
+        if not variants["random_mask_complete"]:
+            incomplete_controls += 1
+            continue
         height, width = image.shape[:2]
         crop_fraction = (variants["top_pixels"] + variants["bottom_pixels"]) / height
         cropped_pixels = variants["cropped"].shape[0] * variants["cropped"].shape[1]
@@ -220,6 +224,8 @@ def main():
         "conditions": CONDITIONS,
         "control_note": "random masks share the metatext crop with text removal",
         "n_images": len(sample),
+        "n_evaluated": len(records) // len(CONDITIONS),
+        "n_excluded_incomplete_random_controls": incomplete_controls,
     }
     (args.output_dir / "config.json").write_text(
         json.dumps(config, indent=2), encoding="utf-8"
@@ -247,6 +253,7 @@ def main():
     fig.tight_layout()
     fig.savefig(args.output_dir / "comparison.png", dpi=160)
     plt.close(fig)
+    print(f"Excluded {incomplete_controls} incomplete random-box controls")
     print(summary.to_string(index=False))
     print("Saved results to", args.output_dir)
 

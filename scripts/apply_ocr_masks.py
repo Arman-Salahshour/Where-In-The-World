@@ -126,7 +126,7 @@ def main():
             "scene_mask_boxes_xyxy": result["mask_xyxy"],
             "text_mask_pixels": result["text_mask_pixels"],
             "random_mask_pixels": result["random_mask_pixels"],
-            "random_mask_fallback": result["random_mask_fallback"],
+            "random_mask_complete": result["random_mask_complete"],
             "random_mask_boxes_xyxy": result["random_mask_boxes_xyxy"],
             "random_seed": stable_seed(image_id, args.seed),
             "remaining_metatext_count": result["remaining_metatext_count"],
@@ -144,7 +144,11 @@ def main():
             "crop_margin": args.crop_margin,
             "edge_fraction": args.edge_fraction,
             "conditions": ["original", "text_removed", "random_masked"],
-            "control_note": "random masks share the same metatext crop as text_removed",
+            "control_note": (
+                "random rectangular masks share the metatext crop; "
+                "exclude records with random_mask_complete=false from "
+                "paired random-control evaluations"
+            ),
         }, indent=2), encoding="utf-8"
     )
     print(f"Saved {len(records)} masked image pairs under {destination}")
