@@ -372,6 +372,7 @@ def refine_metatext_labels(
     height,
     horizontal_gap_fraction=0.12,
     vertical_gap_fraction=0.06,
+    metatext_edge_fraction=0.30,
 ):
     """
     Input:
@@ -380,14 +381,15 @@ def refine_metatext_labels(
         height: Image height in pixels.
         horizontal_gap_fraction: Maximum horizontal box gap relative to width.
         vertical_gap_fraction: Maximum vertical box gap relative to height.
+        metatext_edge_fraction: Maximum top/bottom region for full box containment.
     Output:
         refined: Copies of detections with refined region_type labels.
         changes: Records describing changed labels and why they changed.
 
-    For mixed-label images, every scene-text box must be close to at
-    least one metatext box to classify all detections as metatext. If any
-    scene-text box is distant, classify all detections as scene text.
-    Single-class images remain unchanged.
+    Mixed-label images are promoted to metatext only if all scene-text boxes
+    are close to existing metatext. After classification, every metatext box
+    must be fully inside the top or bottom edge region. Otherwise, the entire
+    image is classified as scene text, including originally metatext boxes.
     """
     if width < 1 or height < 1:
         raise ValueError("image dimensions must be positive")
@@ -395,49 +397,70 @@ def refine_metatext_labels(
         raise ValueError("horizontal_gap_fraction must be in [0, 1)")
     if not 0 <= vertical_gap_fraction < 1:
         raise ValueError("vertical_gap_fraction must be in [0, 1)")
+    if not 0 < metatext_edge_fraction < 0.5:
+        raise ValueError("metatext_edge_fraction must be in (0, 0.5)")
 
-    refined = [dict(detection) for detection in detections]
     original_meta = {
         index for index, detection in enumerate(detections)
         if detection.get("is_metatext", False)
     }
     original_scene = set(range(len(detections))) - original_meta
-    if not original_meta or not original_scene:
-        return refined, []
 
-    # Step 1: Decide the classification for the entire mixed-label image.
-    all_scene_boxes_near = all(
-        any(
-            horizontal <= horizontal_gap_fraction * width
-            and vertical <= vertical_gap_fraction * height
-            for meta_index in original_meta
-            for horizontal, vertical in [
-                _box_gap(
-                    detections[meta_index]["xyxy"],
-                    detections[scene_index]["xyxy"],
-                )
-            ]
+    # Step 1: Apply the existing image-level proximity rule.
+    if original_meta and original_scene:
+        promote_all = all(
+            any(
+                horizontal <= horizontal_gap_fraction * width
+                and vertical <= vertical_gap_fraction * height
+                for meta_index in original_meta
+                for horizontal, vertical in [
+                    _box_gap(
+                        detections[meta_index]["xyxy"],
+                        detections[scene_index]["xyxy"],
+                    )
+                ]
+            )
+            for scene_index in original_scene
         )
-        for scene_index in original_scene
-    )
+    else:
+        promote_all = bool(original_meta)
 
-    # Step 2: Apply one label to all detections and track label changes.
+    # Step 2: Require full vertical containment for every metatext box.
+    edge_limit = metatext_edge_fraction * height
+    bottom_limit = (1 - metatext_edge_fraction) * height
+    invalid_metatext = promote_all and any(
+        not (
+            (0 <= detection["xyxy"][1]
+             and detection["xyxy"][3] <= edge_limit)
+            or (detection["xyxy"][1] >= bottom_limit
+                and detection["xyxy"][3] <= height)
+        )
+        for detection in detections
+    )
+    final_meta = promote_all and not invalid_metatext
+
+    # Step 3: Record the final image-level decision without changing input.
+    refined = []
     changes = []
-    for index, detection in enumerate(refined):
+    for index, source_detection in enumerate(detections):
+        detection = dict(source_detection)
         previous = index in original_meta
-        current = all_scene_boxes_near
-        detection["is_metatext"] = current
-        detection["region_type"] = "metatext" if current else "scene_text"
-        if previous != current:
+        detection["is_metatext"] = final_meta
+        detection["region_type"] = "metatext" if final_meta else "scene_text"
+        refined.append(detection)
+        if previous != final_meta:
+            if invalid_metatext:
+                reason = "metatext_box_outside_top_bottom_30_percent"
+            elif final_meta:
+                reason = "image_level_nearby_mixed_text"
+            else:
+                reason = "image_level_distant_mixed_text"
             changes.append({
                 "index": index,
                 "xyxy": list(detection["xyxy"]),
                 "from": "metatext" if previous else "scene_text",
                 "to": detection["region_type"],
-                "reason": (
-                    "image_level_nearby_mixed_text" if current
-                    else "image_level_distant_mixed_text"
-                ),
+                "reason": reason,
             })
 
     return refined, changes

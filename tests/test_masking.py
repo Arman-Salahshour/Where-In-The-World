@@ -132,7 +132,8 @@ def test_middle_metatext_masked_without_dangerous_crop():
     )
     assert result["crop_xyxy"] == [0, 0, 100, 100]
     assert (result["text_removed"][40:50, 30:50] == 0).all()
-    assert result["remaining_metatext_count"] == 1
+    assert result["remaining_metatext_count"] == 0
+    assert not result["refined_detections"][0]["is_metatext"]
 
 def test_no_text_identical_variants():
     image = np.full((30, 30, 3), 128, dtype=np.uint8)
@@ -330,12 +331,12 @@ def test_dashcam_overlay_group_is_refined_and_fully_cropped(
     assert len(result["label_changes"]) == len(boxes) - 1
     assert image_id in {"407530314064527", "483609196302242"}
 
-def test_nearby_group_without_an_edge_anchor_is_still_promoted():
+def test_nearby_group_outside_edge_zone_becomes_scene_text():
     """
     Input:
         None: Mixed OCR boxes close together away from the image border.
     Output:
-        result: Proximity changes labels without requiring an edge anchor.
+        result: Proximity alone cannot promote boxes outside the edge zones.
     """
     from g07.masking import refine_metatext_labels
 
@@ -345,9 +346,9 @@ def test_nearby_group_without_an_edge_anchor_is_still_promoted():
     ]
     refined, changes = refine_metatext_labels(regions, 100, 100)
 
-    assert [item["is_metatext"] for item in refined] == [True, True]
+    assert [item["is_metatext"] for item in refined] == [False, False]
     assert len(changes) == 1
-    assert changes[0]["to"] == "metatext"
+    assert changes[0]["to"] == "scene_text"
 
 def test_top_and_bottom_groups_are_both_cropped():
     """
@@ -704,3 +705,79 @@ def test_text_only_mode_does_not_create_random_controls():
     assert result["random_mask_boxes_xyxy"] == []
     assert np.all(result["text_removed"][22, 14] == 0)
     assert np.all(image[22, 14] == 255)
+
+
+def test_large_box_near_metatext_demotes_entire_image():
+    """
+    Input:
+        None: A top metadata box adjacent to a tall scene-text box.
+    Output:
+        result: Both boxes become scene text and neither is cropped.
+    """
+    image = np.full((100, 200, 3), 200, dtype=np.uint8)
+    detections = [
+        detection([120, 0, 175, 8], True),
+        detection([100, 5, 190, 70], False),
+    ]
+
+    result = crop_and_mask_variants(
+        image,
+        detections,
+        mask_padding=0,
+        generate_random=False,
+    )
+
+    assert result["crop_xyxy"] == [0, 0, 200, 100]
+    assert all(
+        not item["is_metatext"] for item in result["refined_detections"]
+    )
+    assert result["text_mask_pixels"] > 0
+    assert np.all(result["text_removed"][50, 150] == 0)
+    assert len(result["label_changes"]) == 1
+    assert result["label_changes"][0]["reason"] == (
+        "metatext_box_outside_top_bottom_30_percent"
+    )
+
+
+def test_initial_metatext_outside_edge_region_demotes_all_boxes():
+    """
+    Input:
+        None: Two original metatext boxes, one too tall for the edge region.
+    Output:
+        result: Every OCR box becomes scene text without cropping.
+    """
+    from g07.masking import refine_metatext_labels
+
+    detections = [
+        detection([10, 0, 40, 45], True),
+        detection([120, 93, 150, 99], True),
+    ]
+
+    refined, changes = refine_metatext_labels(detections, 200, 100)
+
+    assert all(not item["is_metatext"] for item in refined)
+    assert len(changes) == 2
+    assert all(
+        item["reason"] == "metatext_box_outside_top_bottom_30_percent"
+        for item in changes
+    )
+
+
+def test_metatext_boxes_fully_in_edge_regions_are_preserved():
+    """
+    Input:
+        None: OCR boxes contained in the first and last 30% of image height.
+    Output:
+        result: Both boxes retain their metatext classification.
+    """
+    from g07.masking import refine_metatext_labels
+
+    detections = [
+        detection([10, 0, 40, 30], True),
+        detection([120, 70, 150, 100], True),
+    ]
+
+    refined, changes = refine_metatext_labels(detections, 200, 100)
+
+    assert all(item["is_metatext"] for item in refined)
+    assert changes == []
