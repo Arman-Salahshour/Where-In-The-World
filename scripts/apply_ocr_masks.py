@@ -152,6 +152,7 @@ def main():
             "crop_margin": args.crop_margin,
             "edge_fraction": args.edge_fraction,
             "refine_labels": not args.no_refine_labels,
+            "refinement_rule": "nearby_mixed_groups_become_metatext",
             "horizontal_gap_fraction": args.horizontal_gap_fraction,
             "vertical_gap_fraction": args.vertical_gap_fraction,
             "conditions": ["original", "text_removed", "random_masked"],

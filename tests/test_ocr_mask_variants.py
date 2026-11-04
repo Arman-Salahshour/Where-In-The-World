@@ -205,3 +205,109 @@ def test_pure_scene_or_metatext_classification_is_unchanged():
         refined, changes = refine_metatext_labels(detections, 100, 100)
         assert refined[0]["is_metatext"] is flag
         assert changes == []
+
+@pytest.mark.parametrize(
+    ("image_id", "boxes", "metatext_index"),
+    [
+        (
+            "407530314064527",
+            [[643, 413, 837, 431], [709, 443, 847, 463]],
+            0,
+        ),
+        (
+            "407530314064527",
+            [[643, 413, 837, 431], [709, 443, 847, 463]],
+            1,
+        ),
+        (
+            "483609196302242",
+            [
+                [645, 411, 837, 431],
+                [707, 427, 851, 447],
+                [707, 443, 847, 463],
+            ],
+            0,
+        ),
+        (
+            "483609196302242",
+            [
+                [645, 411, 837, 431],
+                [707, 427, 851, 447],
+                [707, 443, 847, 463],
+            ],
+            2,
+        ),
+    ],
+)
+def test_dashcam_overlay_group_is_refined_and_fully_cropped(
+    image_id,
+    boxes,
+    metatext_index,
+):
+    """
+    Input:
+        image_id: Known dashcam image ID used for the regression case.
+        boxes: Actual OCR rectangles for this dashcam overlay.
+        metatext_index: OCR box initially assigned the metatext label.
+    Output:
+        result: Nearby mixed labels become metatext regardless of anchor box.
+    """
+    image = np.full((512, 910, 3), 200, dtype=np.uint8)
+    regions = [
+        detection(box, index == metatext_index)
+        for index, box in enumerate(boxes)
+    ]
+
+    result = crop_and_mask_variants(
+        image,
+        regions,
+        crop_margin=0.03,
+        mask_padding=0,
+    )
+
+    assert all(item["is_metatext"] for item in result["refined_detections"])
+    assert result["crop_xyxy"][3] <= min(box[1] for box in boxes) - 15
+    assert result["text_mask_pixels"] == 0
+    assert len(result["label_changes"]) == len(boxes) - 1
+    assert image_id in {"407530314064527", "483609196302242"}
+
+
+def test_nearby_group_without_an_edge_anchor_is_still_promoted():
+    """
+    Input:
+        None: Mixed OCR boxes close together away from the image border.
+    Output:
+        result: Proximity changes labels without requiring an edge anchor.
+    """
+    from g07.masking import refine_metatext_labels
+
+    regions = [
+        detection([20, 35, 55, 42], True),
+        detection([21, 45, 56, 52], False),
+    ]
+    refined, changes = refine_metatext_labels(regions, 100, 100)
+
+    assert [item["is_metatext"] for item in refined] == [True, True]
+    assert len(changes) == 1
+    assert changes[0]["to"] == "metatext"
+
+
+def test_top_and_bottom_groups_are_both_cropped():
+    """
+    Input:
+        None: Separate top and bottom metatext groups.
+    Output:
+        result: Both overlay groups contribute to the crop boundaries.
+    """
+    image = np.full((200, 200, 3), 120, dtype=np.uint8)
+    regions = [
+        detection([50, 1, 80, 12], True),
+        detection([55, 16, 90, 24], True),
+        detection([50, 180, 80, 195], True),
+    ]
+
+    result = crop_and_mask_variants(image, regions, crop_margin=0.01)
+
+    assert result["top_pixels"] >= 26
+    assert result["bottom_pixels"] >= 22
+    assert result["text_mask_pixels"] == 0

@@ -164,6 +164,53 @@ def _box_gap(first, second):
     return horizontal, vertical
 
 
+def _nearby_components(
+    detections,
+    width,
+    height,
+    horizontal_gap_fraction,
+    vertical_gap_fraction,
+):
+    """
+    Input:
+        detections: OCR dictionaries with bounding boxes in xyxy format.
+        width: Image width in pixels.
+        height: Image height in pixels.
+        horizontal_gap_fraction: Maximum horizontal gap relative to width.
+        vertical_gap_fraction: Maximum vertical gap relative to height.
+    Output:
+        components: Lists of connected OCR detection indices.
+    """
+    pending = set(range(len(detections)))
+    components = []
+
+    while pending:
+        initial = min(pending)
+        pending.remove(initial)
+        component = {initial}
+        queue = [initial]
+
+        while queue:
+            current = queue.pop()
+            nearby = set()
+            for other in pending:
+                horizontal, vertical = _box_gap(
+                    detections[current]["xyxy"], detections[other]["xyxy"]
+                )
+                if (
+                    horizontal <= horizontal_gap_fraction * width
+                    and vertical <= vertical_gap_fraction * height
+                ):
+                    nearby.add(other)
+            pending.difference_update(nearby)
+            component.update(nearby)
+            queue.extend(sorted(nearby))
+
+        components.append(sorted(component))
+
+    return components
+
+
 def refine_metatext_labels(
     detections,
     width,
@@ -179,15 +226,15 @@ def refine_metatext_labels(
         height: Image height in pixels.
         horizontal_gap_fraction: Maximum horizontal box gap relative to width.
         vertical_gap_fraction: Maximum vertical box gap relative to height.
-        edge_fraction: Fraction identifying plausible top/bottom overlays.
+        edge_fraction: Edge threshold retained for API compatibility.
     Output:
         refined: Copies of detections with refined region_type labels.
         changes: Records describing changed labels and why they changed.
 
-    Only mixed-label images are refined. A scene-text box close to an
-    edge-anchored metatext box is promoted to metatext. If no scene-text
-    box is close to a metatext group, that metatext is conservatively
-    relabeled as scene text. Unrelated distant scene text stays scene text.
+    For mixed-label images, connected groups containing both metatext and
+    scene text become metatext. Metatext without nearby scene text becomes
+    scene text. Single-class images remain unchanged. Proximity does not
+    require either box to lie within a particular distance of an image edge.
     """
     if width < 1 or height < 1:
         raise ValueError("image dimensions must be positive")
@@ -199,99 +246,33 @@ def refine_metatext_labels(
         raise ValueError("edge_fraction must be in (0, 0.5)")
 
     refined = [dict(detection) for detection in detections]
-    original_meta = [
+    original_meta = {
         index for index, detection in enumerate(detections)
         if detection.get("is_metatext", False)
-    ]
-    original_scene = [
-        index for index, detection in enumerate(detections)
-        if not detection.get("is_metatext", False)
-    ]
+    }
+    original_scene = set(range(len(detections))) - original_meta
     if not original_meta or not original_scene:
         return refined, []
 
-    def is_near(first, second):
-        """
-        Input:
-            first: Index of the first OCR region.
-            second: Index of the second OCR region.
-        Output:
-            nearby: Whether box gaps fall below both thresholds.
-        """
-        horizontal, vertical = _box_gap(
-            detections[first]["xyxy"], detections[second]["xyxy"]
-        )
-        return (
-            horizontal <= horizontal_gap_fraction * width
-            and vertical <= vertical_gap_fraction * height
-        )
-
-    def edge_for(index):
-        """
-        Input:
-            index: OCR detection index.
-        Output:
-            edge: Top, bottom, or None for edge-anchored OCR detections.
-        """
-        _, y0, _, y1 = detections[index]["xyxy"]
-        if y0 <= edge_fraction * height:
-            return "top"
-        if y1 >= (1 - edge_fraction) * height:
-            return "bottom"
-        return None
-
-    # Step 1: Group spatially nearby regions without connecting opposite edges.
-    pending = set(range(len(detections)))
-    components = []
-    while pending:
-        seed_index = min(pending)
-        pending.remove(seed_index)
-        component = {seed_index}
-        queue = [seed_index]
-        while queue:
-            current = queue.pop()
-            neighbors = {
-                other for other in pending if is_near(current, other)
-            }
-            pending.difference_update(neighbors)
-            component.update(neighbors)
-            queue.extend(sorted(neighbors))
-        components.append(component)
-
-    # Step 2: Promote mixed groups anchored to a top/bottom overlay.
-    promoted = set()
+    components = _nearby_components(
+        detections,
+        width,
+        height,
+        horizontal_gap_fraction,
+        vertical_gap_fraction,
+    )
+    final_meta = set()
     for component in components:
-        metas = sorted(component.intersection(original_meta))
-        scenes = sorted(component.intersection(original_scene))
-        if not metas or not scenes:
-            continue
-        anchor_edges = {edge_for(index) for index in metas}
-        anchor_edges.discard(None)
-        if anchor_edges:
-            promoted.update(
-                scene for scene in scenes
-                if any(
-                    edge_for(meta) is not None and is_near(meta, scene)
-                    for meta in metas
-                )
-            )
+        members = set(component)
+        if members.intersection(original_meta) and members.intersection(
+            original_scene
+        ):
+            final_meta.update(members)
 
-    # Step 3: Demote metatext groups that have no nearby scene-text evidence.
-    # Keep metadata attached to a promoted scene-text region or nearby scene OCR.
-    supported_meta = set()
-    for index in original_meta:
-        if edge_for(index) is None:
-            continue
-        if any(is_near(index, other) for other in original_scene):
-            supported_meta.add(index)
-        elif any(is_near(index, other) for other in promoted):
-            supported_meta.add(index)
-
-    # Step 4: Write refined labels without mutating the source annotations.
     changes = []
     for index, detection in enumerate(refined):
-        previous = bool(detection.get("is_metatext", False))
-        current = index in promoted or (index in supported_meta)
+        previous = index in original_meta
+        current = index in final_meta
         detection["is_metatext"] = current
         detection["region_type"] = "metatext" if current else "scene_text"
         if previous != current:
@@ -301,44 +282,88 @@ def refine_metatext_labels(
                 "from": "metatext" if previous else "scene_text",
                 "to": detection["region_type"],
                 "reason": (
-                    "near_edge_metatext_group" if current
-                    else "no_nearby_scene_text_support"
+                    "nearby_mixed_text_group" if current
+                    else "no_nearby_opposite_label"
                 ),
             })
+
     return refined, changes
 
 
-def plan_metatext_crop(width, height, detections, margin_fraction=0.03,
-                       edge_fraction=0.15):
+def plan_metatext_crop(
+    width,
+    height,
+    detections,
+    margin_fraction=0.03,
+    edge_fraction=0.15,
+    horizontal_gap_fraction=0.12,
+    vertical_gap_fraction=0.06,
+):
     """
     Input:
         width: Original image width.
         height: Original image height.
         detections: OCR dictionaries with xyxy and is_metatext labels.
-        margin_fraction: Additional vertical crop margin as a fraction of height.
-        edge_fraction: Maximum distance from an image edge for cropping.
+        margin_fraction: Additional vertical crop margin relative to height.
+        edge_fraction: Edge threshold for groups of metatext boxes.
+        horizontal_gap_fraction: Horizontal proximity threshold for grouping.
+        vertical_gap_fraction: Vertical proximity threshold for grouping.
     Output:
-        crop: Dictionary with crop coordinates and uncropped metatext regions.
+        crop: Crop coordinates and any metatext regions left uncropped.
+
+    An overlay group is cropped in full when any group member is anchored to
+    the top or bottom edge. This prevents undetected gaps between OCR lines
+    from leaving the upper part of a recognized overlay in the image.
     """
     if width < 1 or height < 1:
         raise ValueError("image dimensions must be positive")
     if not 0 <= margin_fraction < 1 or not 0 < edge_fraction < 0.5:
         raise ValueError("invalid crop margin or edge fraction")
+    if not 0 <= horizontal_gap_fraction < 1:
+        raise ValueError("horizontal_gap_fraction must be in [0, 1)")
+    if not 0 <= vertical_gap_fraction < 1:
+        raise ValueError("vertical_gap_fraction must be in [0, 1)")
 
+    metatext = [
+        detection for detection in detections
+        if detection.get("is_metatext", False)
+    ]
     extra = math.ceil(height * margin_fraction)
     top_end = 0
     bottom_start = height
     remaining = []
-    for detection in detections:
-        if not detection.get("is_metatext", False):
-            continue
-        x0, y0, x1, y1 = detection["xyxy"]
-        if y0 <= edge_fraction * height:
-            top_end = max(top_end, min(height, math.ceil(y1) + extra))
-        elif y1 >= (1 - edge_fraction) * height:
-            bottom_start = min(bottom_start, max(0, math.floor(y0) - extra))
-        else:
-            remaining.append(detection)
+
+    for component in _nearby_components(
+        metatext,
+        width,
+        height,
+        horizontal_gap_fraction,
+        vertical_gap_fraction,
+    ):
+        group = [metatext[index] for index in component]
+        minimum_top = min(detection["xyxy"][1] for detection in group)
+        maximum_bottom = max(detection["xyxy"][3] for detection in group)
+        touches_top = any(
+            detection["xyxy"][1] <= edge_fraction * height
+            for detection in group
+        )
+        touches_bottom = any(
+            detection["xyxy"][3] >= (1 - edge_fraction) * height
+            for detection in group
+        )
+
+        if touches_top:
+            top_end = max(
+                top_end,
+                min(height, math.ceil(maximum_bottom) + extra),
+            )
+        if touches_bottom:
+            bottom_start = min(
+                bottom_start,
+                max(0, math.floor(minimum_top) - extra),
+            )
+        if not touches_top and not touches_bottom:
+            remaining.extend(group)
 
     if top_end >= bottom_start:
         raise ValueError("metatext crops would remove the entire image")
@@ -405,7 +430,13 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
         classified = [dict(detection) for detection in detections]
         changes = []
     crop = plan_metatext_crop(
-        width, height, classified, crop_margin, edge_fraction
+        width,
+        height,
+        classified,
+        margin_fraction=crop_margin,
+        edge_fraction=edge_fraction,
+        horizontal_gap_fraction=horizontal_gap_fraction,
+        vertical_gap_fraction=vertical_gap_fraction,
     )
     x0, y0, x1, y1 = crop["crop_xyxy"]
     cropped = image[y0:y1, x0:x1].copy()

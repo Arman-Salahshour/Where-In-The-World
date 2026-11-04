@@ -16,6 +16,7 @@ from g07.masking import crop_and_mask_variants
 
 
 DEFAULT_IMAGE_IDS = (
+    "407530314064527",
     "483609196302242",
     "1185268718977105",
 )
