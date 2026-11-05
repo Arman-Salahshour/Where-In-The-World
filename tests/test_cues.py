@@ -2,7 +2,8 @@
 
 import torch
 
-from g07.cues import phrase_to_label, results_to_boxes
+from g07.explain.cues import phrase_to_label
+from g07.explain.cues import results_to_boxes
 
 
 def test_phrases_map_to_j1_labels_and_partial_phrases_are_dropped():
