@@ -18,9 +18,9 @@ import torch  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import g07.constants as C  # noqa: E402
-from g07.cues import detect_cues, load_dino  # noqa: E402
 from g07.data.osv5m import load_image, load_splits  # noqa: E402
 from g07.explain import HEAD_PATH, load_classifier, run_pipeline  # noqa: E402
+from g07.explain.cues import detect_cues, load_dino  # noqa: E402
 from g07.plotting import set_theme  # noqa: E402
 from g07.utils import seed_everything  # noqa: E402
 
