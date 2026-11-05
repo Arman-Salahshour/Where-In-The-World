@@ -13,6 +13,8 @@ dependencies = [
     "pandas",
     "pyarrow",
     "scikit-learn",
+    # rank correlations in the explainability sanity checks (A6)
+    "scipy",
     "pillow",
     "matplotlib",
     "tqdm",
