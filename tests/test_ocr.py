@@ -79,12 +79,12 @@ def test_classify_ocr_regions():
         {"text": "SIGN", "xyxy": [35, 0, 65, 8]},
         {"text": "CREDIT", "xyxy": [12, 93, 88, 99]},
     ]
-    category, flags = classify_ocr(detections, 100, 100)
+    category, flags = classify_ocr(detections, 100)
 
-    assert category == "text"
-    assert flags == [True, False, True]
-    assert classify_ocr(detections[:1], 100, 100)[0] == "metatext"
-    assert classify_ocr([], 100, 100) == ("no_text", [])
+    assert category == "metatext"
+    assert flags == [True, True, True]
+    assert classify_ocr(detections[:1], 100)[0] == "metatext"
+    assert classify_ocr([], 100) == ("no_text", [])
 
 
 def test_detect_text_keeps_legacy_return_type():

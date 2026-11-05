@@ -44,37 +44,43 @@ def read_image(row):
     return np.full((100, 100, 3), row["kind"], dtype=np.uint8)
 
 
-def test_three_categories_and_saved_regions():
+def test_two_sampling_categories_and_saved_regions():
     sampler = load_sampler()
     rows = [{"id": str(index), "kind": index % 4} for index in range(80)]
     selected, stats = sampler.collect_balanced(
-        rows, read_image, FakeReader(), 5, 5, 0.3, 42, with_metatext=5
+        rows, read_image, FakeReader(), 5, 5, 0.3, 42
     )
     assert stats["targets_met"]
     assert stats["selected_with_text"] == 5
-    assert stats["selected_with_metatext"] == 5
     assert stats["selected_without_text"] == 5
-    assert len(selected) == 15
-    assert len({row["id"] for row, *_ in selected}) == 15
-    assert any(
-        category == "text" and {d["region_type"] for d in detections}
-        == {"scene_text", "metatext"}
-        for _, _, detections, category in selected
+    assert len(selected) == 10
+    assert len({row["id"] for row, *_ in selected}) == 10
+    assert all(category in {"text", "no_text"} for _, _, _, category in selected)
+    assert all(
+        detection["region_type"] in {"scene_text", "metatext"}
+        for _, _, detections, _ in selected
+        for detection in detections
     )
+    image = read_image({"kind": 3})
+    _, mixed_detections = sampler.detect_text(
+        image, FakeReader(), "mixed", 0.3, return_detections=True
+    )
+    _, mixed_flags = sampler.classify_ocr(mixed_detections, 100)
+    assert mixed_flags == [False, True]
     assert all(
         detection["text"] and len(detection["xyxy"]) == 4
         for _, _, detections, _ in selected
         for detection in detections
     )
     again, _ = sampler.collect_balanced(
-        rows, read_image, FakeReader(), 5, 5, 0.3, 42, with_metatext=5
+        rows, read_image, FakeReader(), 5, 5, 0.3, 42
     )
     assert [row["id"] for row, *_ in selected] == [
         row["id"] for row, *_ in again
     ]
 
 
-def test_edge_intersection_and_banner():
+def test_vertical_edge_classification():
     sampler = load_sampler()
     detections = [
         {"text": "timestamp", "xyxy": [85, 2, 98, 8]},
@@ -82,20 +88,24 @@ def test_edge_intersection_and_banner():
         {"text": "banner", "xyxy": [12, 92, 88, 98]},
         {"text": "middle", "xyxy": [40, 40, 55, 48]},
     ]
-    category, flags = sampler.classify_ocr(detections, 100, 100)
+    category, flags = sampler.classify_ocr(detections, 100)
     assert category == "text"
-    assert flags == [True, False, True, False]
-    assert sampler.classify_ocr([], 100, 100) == ("no_text", [])
-    assert sampler.classify_ocr(detections[:1], 100, 100)[0] == "metatext"
+    assert flags == [True, True, True, False]
+    assert sampler.classify_ocr([], 100) == ("no_text", [])
+    assert sampler.classify_ocr(detections[:1], 100)[0] == "metatext"
 
 
 def test_resume_matches_uninterrupted_run(tmp_path):
     sampler = load_sampler()
     rows = [{"id": str(index), "kind": index % 4} for index in range(100)]
-    key = {"dataset": "synthetic", "version": 2}
+    key = {
+        "dataset": "synthetic",
+        "version": 2,
+        "with_text": 40,
+        "without_text": 40,
+    }
     reference, _ = sampler.collect_balanced(
         rows, read_image, FakeReader(), 40, 40, 0.3, 42,
-        with_metatext=40,
     )
     checkpoint_path = tmp_path / "checkpoint.pkl"
     calls = {"count": 0}
@@ -109,13 +119,13 @@ def test_resume_matches_uninterrupted_run(tmp_path):
     with pytest.raises(KeyboardInterrupt):
         sampler.collect_balanced(
             rows, interrupted_read, FakeReader(), 40, 40, 0.3, 42,
-            with_metatext=40, checkpoint_path=checkpoint_path,
+            checkpoint_path=checkpoint_path,
             checkpoint_key=key,
         )
     assert checkpoint_path.exists()
     resumed, stats = sampler.collect_balanced(
         rows, read_image, FakeReader(), 40, 40, 0.3, 42,
-        with_metatext=40, checkpoint_path=checkpoint_path,
+        checkpoint_path=checkpoint_path,
         checkpoint_key=key, resume=True,
     )
     assert stats["candidates_examined"] == 100
