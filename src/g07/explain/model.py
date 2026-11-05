@@ -30,7 +30,7 @@ class GeoClassifier(nn.Module):
 def get_country_predictor_head(path=HEAD_PATH):
     """
     Input:
-        path: checkpoint written by scripts/run_baselines.py
+        path: checkpoint written by scripts/location/run_baselines.py
     Output:
         head: frozen MLP, embeddings (B, 512) -> logits (B, C)
         countries: country code of each logit index
