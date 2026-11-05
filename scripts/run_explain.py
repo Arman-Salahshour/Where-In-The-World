@@ -2,7 +2,7 @@
 
 python scripts/run_explain.py --n-images 5 --method grad
 
-Needs the sample (make data) and the country head (make baselines). GPU recommended.
+Needs the splits (see README) and the country head (make baselines). GPU recommended.
 Writes output/explain/: figures/, auc.csv, results.json and boxes.json.
 """
 
@@ -15,10 +15,9 @@ from pathlib import Path
 os.environ["MPLBACKEND"] = "Agg"
 
 import torch  # noqa: E402
-from PIL import Image  # noqa: E402
 
 import g07.constants as C  # noqa: E402
-from g07.data.osv5m import load_image, load_splits  # noqa: E402
+from g07.data.osv5m import image_transforms, load_splits, read_image  # noqa: E402
 from g07.explain import HEAD_PATH, load_classifier, run_pipeline  # noqa: E402
 from g07.explain.cues import detect_cues, load_dino  # noqa: E402
 from g07.plotting import set_theme  # noqa: E402
@@ -30,7 +29,8 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--n-images", type=int, default=5)
-    parser.add_argument("--split", default="test", choices=("train", "val", "test"))
+    # only test images are kept as images, train and val are embeddings only
+    parser.add_argument("--split", default="test", choices=("test",))
     parser.add_argument("--method", default="grad", choices=("grad", "grad_x_input"))
     parser.add_argument("--n-random", type=int, default=3, help="random orderings to average")
     parser.add_argument("--step", type=int, default=8, help="patches per curve step")
@@ -47,16 +47,16 @@ def main():
     splits = load_splits()
     rows = splits[splits.split == args.split].sample(args.n_images, random_state=args.seed)
     ids = rows["id"].tolist()
-    paths = [C.OSV5M / p for p in rows["image_path"]]
-    images = torch.stack([load_image(p) for p in paths])
+    # image_path is a member of a test zip ('images/test/NN.zip::member'), read without extracting
+    originals = [read_image(p).convert("RGB") for p in rows["image_path"]]
+    images = torch.stack([image_transforms(img) for img in originals])
 
     model = load_classifier(args.head)
 
-    detect, originals = None, None
+    detect = None
     if not args.no_dino:
         processor, dino = load_dino()
         detect = partial(detect_cues, processor=processor, model=dino)
-        originals = [Image.open(p).convert("RGB") for p in paths]
 
     table = run_pipeline(
         model,
