@@ -73,6 +73,8 @@ def world_axes(ax):
 
 
 def savefig(fig, name):
-    """Save to output/figures/<name>.png (for the report and poster)."""
-    C.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    fig.savefig(C.FIGURES_DIR / f"{name}.png")
+    """Save to output/figures/<name>.png (for the report and poster). name may contain
+    subfolders, e.g. "explain/A5_curves"; they are created."""
+    path = C.FIGURES_DIR / f"{name}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path)
