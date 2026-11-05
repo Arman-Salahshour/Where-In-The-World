@@ -1,6 +1,6 @@
 """A3: choose the fixed explainability subset from the test embeddings.
 
-Rerun after W1 is retrained on the full embeddings, e.g. the shared 500k ones on Fox:
+Rerun whenever the country head is retrained. Uses the first C.N_TEST_SMALL test images:
 
     python scripts/select_explain_ids.py
 """
