@@ -1,0 +1,229 @@
+diff --git a/notebooks/04_explain.ipynb b/notebooks/04_explain.ipynb
+index e285d6a..d06b804 100644
+--- a/notebooks/04_explain.ipynb
++++ b/notebooks/04_explain.ipynb
+@@ -11,7 +11,7 @@
+     "cues are in the image? The model is the frozen GeoCLIP encoder plus the shared country head (W1);\n",
+     "the placeholder method is input-gradient saliency.\n",
+     "\n",
+-    "The functions of this notebook also live in `src/g07/explain.py` and `src/g07/cues.py`;\n",
++    "The functions of this notebook also live in `src/g07/explain/`;\n",
+     "`make explain` runs the whole pipeline (section 5).\n",
+     "\n",
+     "**Output:** `output/baselines/` (retrained head), `output/figures/{saliency,curves,dino}/`,\n",
+@@ -60,7 +60,7 @@
+    "source": [
+     "## 1 · Shared classifier head\n",
+     "\n",
+-    "`scripts/run_baselines.py` trains the country and coordinate MLPs on the stored embeddings\n",
++    "`scripts/location/run_baselines.py` trains the country and coordinate MLPs on the stored embeddings\n",
+     "(6000 / 1000 / 1000 sample). Runs, compared on **val** only:\n",
+     "\n",
+     "| Run | Change | Effect |\n",
+@@ -106,7 +106,7 @@
+    "source": [
+     "# E1: mini-batches only\n",
+     "args = \"--verbose --batch-size 256 --epochs 50 --output-dir output/exp/e1_bs256\"\n",
+-    "!{sys.executable} scripts/run_baselines.py {args}"
++    "!{sys.executable} scripts/location/run_baselines.py {args}"
+    ]
+   },
+   {
+@@ -142,7 +142,7 @@
+    "source": [
+     "# E2: + early stopping\n",
+     "common = \"--verbose --batch-size 256 --epochs 100 --early-stopping --patience 10\"\n",
+-    "!{sys.executable} scripts/run_baselines.py {common} --output-dir output/exp/e2_es"
++    "!{sys.executable} scripts/location/run_baselines.py {common} --output-dir output/exp/e2_es"
+    ]
+   },
+   {
+@@ -178,7 +178,7 @@
+    "source": [
+     "# E3: + weight decay 1e-4\n",
+     "args = f\"{common} --weight-decay 1e-4 --output-dir output/exp/e3_wd1e-4\"\n",
+-    "!{sys.executable} scripts/run_baselines.py {args}"
++    "!{sys.executable} scripts/location/run_baselines.py {args}"
+    ]
+   },
+   {
+@@ -215,7 +215,7 @@
+    "source": [
+     "# E4: + weight decay 1e-3\n",
+     "args = f\"{common} --weight-decay 1e-3 --output-dir output/exp/e4_wd1e-3\"\n",
+-    "!{sys.executable} scripts/run_baselines.py {args}"
++    "!{sys.executable} scripts/location/run_baselines.py {args}"
+    ]
+   },
+   {
+@@ -260,7 +260,7 @@
+    "source": [
+     "# sys.executable = the kernel's own Python (same packages as this notebook)\n",
+     "# chosen config (E2) without --output-dir: replaces output/baselines/country_mlp.pt\n",
+-    "!{sys.executable} scripts/run_baselines.py {common}"
++    "!{sys.executable} scripts/location/run_baselines.py {common}"
+    ]
+   },
+   {
+@@ -315,7 +315,7 @@
+     "\n",
+     "\n",
+     "def get_country_predictor_head():\n",
+-    "    # checkpoint from scripts/run_baselines.py, {\"state_dict\", \"input_dim\", \"countries\"}\n",
++    "    # checkpoint from scripts/location/run_baselines.py, {\"state_dict\", \"input_dim\", \"countries\"}\n",
+     "    ckpt = torch.load(\"output/baselines/country_mlp.pt\", map_location=\"cpu\")\n",
+     "\n",
+     "    # empty MLP with the saved shape, then copy the trained weights in\n",
+@@ -436,7 +436,7 @@
+    "metadata": {},
+    "outputs": [],
+    "source": [
+-    "# stored test embeddings (geoclip.npz), aligned to the ids of this batch\n",
++    "# stored test embeddings (shards), aligned to the ids of this batch\n",
+     "emb = load_embedding_set(0, n_val=0).select(\"test\")\n",
+     "images, ids = next(iter(loader))\n",
+     "\n",
+diff --git a/notebooks/06_attribution.ipynb b/notebooks/06_attribution.ipynb
+index 152888c..ec08d98 100644
+--- a/notebooks/06_attribution.ipynb
++++ b/notebooks/06_attribution.ipynb
+@@ -577,8 +577,8 @@
+     "from functools import partial\n",
+     "\n",
+     "import matplotlib.pyplot as plt\n",
+-    "from PIL import Image\n",
+     "\n",
++    "from g07.data.osv5m import read_image\n",
+     "from g07.explain.cues import detect_cues, draw_boxes, load_dino\n",
+     "from g07.plotting import savefig\n",
+     "\n",
+@@ -588,7 +588,7 @@
+     "\n",
+     "# DINO runs on the original images: small cues like plates get lost in the 224 crop\n",
+     "rows = test_dataset.df.iloc[idx[:4]]\n",
+-    "originals = [Image.open(C.OSV5M / p).convert(\"RGB\") for p in rows.image_path]\n",
++    "originals = [read_image(p).convert(\"RGB\") for p in rows.image_path]\n",
+     "cue_boxes = [detect(img, i) for img, i in zip(originals, sub.id[:4], strict=True)]"
+    ]
+   },
+diff --git a/notebooks/08_sanity.ipynb b/notebooks/08_sanity.ipynb
+index 66d39f4..67d99fe 100644
+--- a/notebooks/08_sanity.ipynb
++++ b/notebooks/08_sanity.ipynb
+@@ -71,7 +71,8 @@
+     }
+    ],
+    "source": [
+-    "import sys\n",
++    "import sys  # noqa: F401\n",
++    "\n",
+     "!{sys.executable} scripts/run_sanity.py --n-images 64"
+    ]
+   },
+diff --git a/scripts/run_explain.py b/scripts/run_explain.py
+index b10b946..5f29653 100644
+--- a/scripts/run_explain.py
++++ b/scripts/run_explain.py
+@@ -2,7 +2,7 @@
+ 
+ python scripts/run_explain.py --n-images 5 --method grad
+ 
+-Needs the sample (make data) and the country head (make baselines). GPU recommended.
++Needs the splits (see README) and the country head (make baselines). GPU recommended.
+ Writes output/explain/: figures/, auc.csv, results.json and boxes.json.
+ """
+ 
+@@ -15,10 +15,9 @@ from pathlib import Path
+ os.environ["MPLBACKEND"] = "Agg"
+ 
+ import torch  # noqa: E402
+-from PIL import Image  # noqa: E402
+ 
+ import g07.constants as C  # noqa: E402
+-from g07.data.osv5m import load_image, load_splits  # noqa: E402
++from g07.data.osv5m import image_transforms, load_splits, read_image  # noqa: E402
+ from g07.explain import HEAD_PATH, load_classifier, run_pipeline  # noqa: E402
+ from g07.explain.cues import detect_cues, load_dino  # noqa: E402
+ from g07.plotting import set_theme  # noqa: E402
+@@ -30,7 +29,8 @@ def main():
+         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+     )
+     parser.add_argument("--n-images", type=int, default=5)
+-    parser.add_argument("--split", default="test", choices=("train", "val", "test"))
++    # only test images are kept as images, train and val are embeddings only
++    parser.add_argument("--split", default="test", choices=("test",))
+     parser.add_argument("--method", default="grad", choices=("grad", "grad_x_input"))
+     parser.add_argument("--n-random", type=int, default=3, help="random orderings to average")
+     parser.add_argument("--step", type=int, default=8, help="patches per curve step")
+@@ -47,16 +47,16 @@ def main():
+     splits = load_splits()
+     rows = splits[splits.split == args.split].sample(args.n_images, random_state=args.seed)
+     ids = rows["id"].tolist()
+-    paths = [C.OSV5M / p for p in rows["image_path"]]
+-    images = torch.stack([load_image(p) for p in paths])
++    # image_path is a member of a test zip ('images/test/NN.zip::member'), read without extracting
++    originals = [read_image(p).convert("RGB") for p in rows["image_path"]]
++    images = torch.stack([image_transforms(img) for img in originals])
+ 
+     model = load_classifier(args.head)
+ 
+-    detect, originals = None, None
++    detect = None
+     if not args.no_dino:
+         processor, dino = load_dino()
+         detect = partial(detect_cues, processor=processor, model=dino)
+-        originals = [Image.open(p).convert("RGB") for p in paths]
+ 
+     table = run_pipeline(
+         model,
+diff --git a/scripts/run_results.py b/scripts/run_results.py
+index 04960aa..7491f6d 100644
+--- a/scripts/run_results.py
++++ b/scripts/run_results.py
+@@ -3,8 +3,8 @@ as a world map with a heatmap of its predicted location.
+ 
+ python scripts/run_results.py
+ 
+-Needs make embeddings and make baselines. Writes output/results/ (results.json, results.csv,
+-predictions) and output/figures/world_map_<id>.png.
++Needs the splits and embeddings (see README) and make baselines. Writes output/results/
++(results.json, results.csv, predictions) and output/figures/world_map_<id>.png.
+ """
+ 
+ import argparse
+diff --git a/scripts/select_explain_ids.py b/scripts/select_explain_ids.py
+index faaf21a..71c4ced 100644
+--- a/scripts/select_explain_ids.py
++++ b/scripts/select_explain_ids.py
+@@ -1,6 +1,6 @@
+ """A3: choose the fixed explainability subset from the test embeddings.
+ 
+-Rerun after W1 is retrained on the full embeddings, e.g. the shared 500k ones on Fox:
++Rerun whenever the country head is retrained. Uses the first C.N_TEST_SMALL test images:
+ 
+     python scripts/select_explain_ids.py
+ """
+diff --git a/src/g07/explain/model.py b/src/g07/explain/model.py
+index 1988063..146977e 100644
+--- a/src/g07/explain/model.py
++++ b/src/g07/explain/model.py
+@@ -30,7 +30,7 @@ class GeoClassifier(nn.Module):
+ def get_country_predictor_head(path=HEAD_PATH):
+     """
+     Input:
+-        path: checkpoint written by scripts/run_baselines.py
++        path: checkpoint written by scripts/location/run_baselines.py
+     Output:
+         head: frozen MLP, embeddings (B, 512) -> logits (B, C)
+         countries: country code of each logit index
+diff --git a/src/g07/plotting.py b/src/g07/plotting.py
+index a11b12b..761bb45 100644
+--- a/src/g07/plotting.py
++++ b/src/g07/plotting.py
+@@ -77,4 +77,4 @@ def savefig(fig, name):
+     subfolders, e.g. "explain/A5_curves"; they are created."""
+     path = C.FIGURES_DIR / f"{name}.png"
+     path.parent.mkdir(parents=True, exist_ok=True)
+-    fig.savefig(path)
+\ No newline at end of file
++    fig.savefig(path)
