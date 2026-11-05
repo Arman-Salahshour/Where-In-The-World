@@ -4,7 +4,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from g07.interfaces import EmbeddingSet, Prediction, ResultRow
+from g07 import sphere
+from g07.interfaces import EmbeddingSet, Prediction, ResultRow, VmfMixture
 
 
 def haversine_km(true_coords: np.ndarray, predicted_coords: np.ndarray) -> np.ndarray:
@@ -26,12 +27,7 @@ def haversine_km(true_coords: np.ndarray, predicted_coords: np.ndarray) -> np.nd
     if np.any(np.abs(actual[:, 1]) > 180) or np.any(np.abs(predicted[:, 1]) > 180):
         raise ValueError("longitudes must be within [-180, 180]")
 
-    lat1, lon1 = np.deg2rad(actual).T
-    lat2, lon2 = np.deg2rad(predicted).T
-    delta_lat = lat2 - lat1
-    delta_lon = lon2 - lon1
-    hav = np.sin(delta_lat / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(delta_lon / 2) ** 2
-    return 6371.0088 * 2 * np.arcsin(np.sqrt(np.clip(hav, 0, 1)))
+    return sphere.haversine_km(actual, predicted)
 
 
 def country_accuracy(true_countries: Sequence[str], predictions: Sequence[str]) -> float:
@@ -47,9 +43,23 @@ def country_accuracy(true_countries: Sequence[str], predictions: Sequence[str]) 
     return float(np.mean(np.asarray(true_countries) == np.asarray(predictions)))
 
 
-def negative_log_likelihood(*_args, **_kwargs) -> float:
-    """TODO(W1): define a geographic probability density and NLL scoring convention."""
-    raise NotImplementedError("NLL requires a defined geographic density and measure")
+def negative_log_likelihood(true_coords: np.ndarray, mixtures: Sequence[VmfMixture]) -> np.ndarray:
+    """
+    Input:
+        true_coords: reference coordinates (latitude, lonitude) in degrees, shape (N, 2)
+        mixtures: one predicted density per reference location
+
+    Output:
+        nll:    minus the log density at the true location, in nats per steradian, shape (N,).
+                A uniform density on the globe scores log(4 pi), about 2.53. Lower is better.
+    """
+    true_coords = np.asarray(true_coords, dtype=float)
+    return np.array(
+        [
+            -float(sphere.vmf_mixture_logpdf(t, m.weights, m.mus, m.kappas))
+            for t, m in zip(true_coords, mixtures, strict=True)
+        ]
+    )
 
 
 def evaluate_predictions(
@@ -98,4 +108,17 @@ def evaluate_predictions(
                 ),
             ]
         )
+
+    with_density = [
+        (dataset.lat[reference[p.image_id]], dataset.lon[reference[p.image_id]], p.mixture)
+        for p in predictions
+        if p.mixture is not None
+        and np.isfinite(dataset.lat[reference[p.image_id]])
+        and np.isfinite(dataset.lon[reference[p.image_id]])
+    ]
+    if with_density:
+        true_coords = np.array([[lat, lon] for lat, lon, _ in with_density])
+        nll = negative_log_likelihood(true_coords, [m for _, _, m in with_density])
+        rows.append(ResultRow(model, split, "nll", float(np.mean(nll)), len(nll)))
+
     return rows, distances

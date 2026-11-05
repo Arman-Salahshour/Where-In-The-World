@@ -1,18 +1,16 @@
-"""Frozen GeoCLIP image encoder: embed the sample and store it as an interfaces.EmbeddingSet."""
+"""Frozen GeoCLIP image encoder: loading it, preprocessing check,
+embedding the images of a loader."""
 
-import json
 import time
 from collections import defaultdict
 
-import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image
 
 import g07.constants as C
-import g07.interfaces as I
-from g07.data.osv5m import load_image, make_loader
+from g07.data.osv5m import load_image
 from g07.utils import get_device
 
 
@@ -45,8 +43,15 @@ def check_preprocessing(encoder, path):
     image = Image.open(path).convert("RGB")
     with torch.inference_mode():
         ref = encoder.image_encoder(encoder.image_encoder.preprocess_image(image).to(device))
-        mine = encoder(load_image(path).unsqueeze(0).to(device))
+        mine = torch.from_numpy(embed_image(encoder, path)).unsqueeze(0).to(device)
     return F.cosine_similarity(ref, mine).item()
+
+
+def embed_image(encoder, path):
+    """One image file -> (512,) numpy embedding, same preprocessing as the stored embeddings."""
+    device = next(encoder.parameters()).device
+    with torch.inference_mode():
+        return encoder(load_image(path).unsqueeze(0).to(device))[0].cpu().numpy()
 
 
 def geo_encoding(model, loader):
@@ -75,45 +80,3 @@ def geo_encoding(model, loader):
     embd_dict["seconds_per_image"] = seconds / len(embd_dict["ids"])
 
     return embd_dict
-
-
-def to_embedding_set(outs, splits):
-    """{split: geo_encoding output} + splits table -> one EmbeddingSet (the shared contract)."""
-    ids, embeddings, metas = [], [], []
-    for split, out in outs.items():
-        ids += out["ids"]
-        embeddings.append(out["embeddings"].numpy())
-        metas.append(splits[splits.split == split].set_index("id").loc[out["ids"]])
-    meta = np.concatenate([m[["latitude", "longitude"]].to_numpy() for m in metas])
-    return I.EmbeddingSet(
-        ids=ids,
-        embeddings=np.concatenate(embeddings),
-        lat=meta[:, 0],
-        lon=meta[:, 1],
-        country=[c for m in metas for c in m.country.fillna("")],  # unknown -> "" (contract)
-        split=[s for m in metas for s in m.split],
-    )
-
-
-def embed_sample(encoder, splits, batch_size=C.BATCH_SIZE, num_workers=None):
-    """Embed all splits. Returns (EmbeddingSet, run info with the runtime per split)."""
-    outs = {
-        s: geo_encoding(encoder, make_loader(splits, s, batch_size, num_workers=num_workers))
-        for s in I.SPLITS
-    }
-    info = {
-        "encoder": "GeoCLIP image_encoder (frozen), raw output, not L2-normalized",
-        "preprocessing": "resize 224 bicubic, center crop 224, CLIP mean/std",
-        "device": str(next(encoder.parameters()).device),
-        "batch_size": batch_size,
-        "seed": C.SEED,
-        "n": {s: len(o["ids"]) for s, o in outs.items()},
-        "seconds_per_image": {s: o["seconds_per_image"] for s, o in outs.items()},
-    }
-    return to_embedding_set(outs, splits), info
-
-
-def save_embeddings(emb, info, path=C.EMBEDDINGS_PATH):
-    """output/embeddings/geoclip.npz (EmbeddingSet) + geoclip.json (how it was made)."""
-    emb.save(path)
-    path.with_suffix(".json").write_text(json.dumps(info, indent=2))

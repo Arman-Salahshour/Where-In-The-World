@@ -17,6 +17,9 @@ dependencies = [
     "matplotlib",
     "tqdm",
     "scipy>=1.10",
+    # Grounding DINO (cue boxes, B) needs transformers >= 4.40; geoclip also uses it
+    "transformers>=4.40",
+    "folium>=0.15",
     # Myb added by later issues: timm
 ] 
 
@@ -44,3 +47,6 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"*.ipynb" = ["E501", "E702", "E731", "B905"]

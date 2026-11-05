@@ -5,7 +5,6 @@ python scripts/run_ocr.py --split test --examples 10
 
 import argparse
 import json
-from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -88,8 +87,11 @@ def main():
         items.append(item)
         if len(items) <= args.examples:
             save_examples(
-                image, item, output_dir / "examples" / str(row.id),
-                args.padding, args.blur_radius,
+                image,
+                item,
+                output_dir / "examples" / str(row.id),
+                args.padding,
+                args.blur_radius,
             )
 
     save_boxes(items, output_dir / "boxes.json")
