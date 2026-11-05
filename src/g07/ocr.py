@@ -68,11 +68,8 @@ def detection_fraction(items):
     return sum(bool(item.boxes) for item in items) / len(items)
 
 
-# A text box touching both an outer horizontal and vertical margin is
-# considered an overlay. Very wide boxes along the top/bottom also qualify.
+# Step 1: Classify text touching the top or bottom margins as metatext.
 DEFAULT_VERTICAL_MARGIN = 0.10
-DEFAULT_BANNER_WIDTH = 0.75
-
 
 
 def classify_ocr(
@@ -83,7 +80,6 @@ def classify_ocr(
     """
     Input:
         detections: OCR records with bounding boxes
-        image_width: Width of the image in pixels
         image_height: Height of the image in pixels
         vertical_margin: Fraction of image height for top/bottom zones
     Output:
@@ -95,7 +91,7 @@ def classify_ocr(
     overlay_flags = []
 
     for detection in detections:
-        x0, y0, x1, y1 = detection["xyxy"]
+        _, y0, _, y1 = detection["xyxy"]
 
         is_metatext = (
             y0 <= vertical_margin * image_height
