@@ -3,8 +3,8 @@ as a world map with a heatmap of its predicted location.
 
 python scripts/run_results.py
 
-Needs make embeddings and make baselines. Writes output/results/ (results.json, results.csv,
-predictions) and output/figures/world_map_<id>.png.
+Needs the splits and embeddings (see README) and make baselines. Writes output/results/
+(results.json, results.csv, predictions) and output/figures/world_map_<id>.png.
 """
 
 import argparse
