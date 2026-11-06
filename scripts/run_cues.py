@@ -1,10 +1,11 @@
 """A7: which cues the attributions point at, and which cues the model needs.
 
 python scripts/run_cues.py
+python scripts/run_cues.py --model flow      # cue deletion: drop of log p of the target location
 
 Needs output/explain/faithfulness/ from scripts/run_faithfulness.py. GPU needed.
 The first run downloads Grounding DINO (~700 MB) and SegFormer (~110 MB): set HF_HOME.
-Writes output/explain/cues/:
+Writes output/explain/cues/ (flow: output/explain_flow/cues/):
     boxes.json              DINO cue boxes per image (J1 ImageBoxes, original pixels)
     stuff.npy               (N, 224, 224) stuff labels of the crops (cues.STUFF_LABELS, -1 = none)
     cue_shares.csv          one row per image, method and cue: area, share, enrichment
@@ -32,16 +33,20 @@ from g07.data.osv5m import load_splits  # noqa: E402
 from g07.explain import (  # noqa: E402
     A5_METHODS,
     EXPLAIN_IDS_PATH,
-    FAITHFULNESS_DIR,
+    FLOW_DIR,
+    FLOW_IDS_PATH,
     HEAD_PATH,
     METHODS,
+    ODE_STEPS,
     cue_deletion,
     cue_shares,
-    load_classifier,
+    explain_dir,
     load_explain_ids,
+    load_explained_model,
     load_maps,
     load_original,
     load_subset_images,
+    load_targets,
     subset_rows,
     summarize_cues,
 )
@@ -60,34 +65,36 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("--model", choices=("country", "flow"), default="country")
     parser.add_argument("--methods", nargs="+", default=list(A5_METHODS), choices=METHODS)
     parser.add_argument("--threshold", type=float, default=0.35, help="DINO box score")
     parser.add_argument("--n-random", type=int, default=3, help="random placements per cue")
     parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--ids", type=Path, default=EXPLAIN_IDS_PATH)
+    parser.add_argument("--ids", type=Path, default=None, help="default: the model's subset")
     parser.add_argument("--head", type=Path, default=HEAD_PATH)
-    parser.add_argument("--faith-dir", type=Path, default=FAITHFULNESS_DIR)
-    parser.add_argument("--out-dir", type=Path, default=C.OUTPUT_DIR / "explain" / "cues")
+    parser.add_argument("--flow-dir", type=Path, default=FLOW_DIR)
+    parser.add_argument("--ode-steps", type=int, default=ODE_STEPS, help="flow: steps of log p")
+    parser.add_argument("--faith-dir", type=Path, default=None)
+    parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=C.SEED)
     args = parser.parse_args()
 
     seed_everything(args.seed)
     set_theme()
-    out = args.out_dir
+    flow = args.model == "flow"
+    faith_dir = args.faith_dir or explain_dir(args.model) / "faithfulness"
+    out = args.out_dir or explain_dir(args.model) / "cues"
     out.mkdir(parents=True, exist_ok=True)
 
-    # the images and classes of the A5 run, in the same order
-    with np.load(args.faith_dir / "classes.npz") as f:
-        ids, classes = f["ids"].tolist(), f["classes"]
-    targets = torch.as_tensor(classes[:, 0])
-    sub = load_explain_ids(args.ids).set_index("id").loc[ids].reset_index()
+    # the images, targets and correctness of the A5 run, in the same order
+    ids, targets, _, correct = load_targets(faith_dir / "targets.npz")
+    ids_path = args.ids or (FLOW_IDS_PATH if flow else EXPLAIN_IDS_PATH)
+    sub = load_explain_ids(ids_path).set_index("id").loc[ids].reset_index()
     splits = load_splits()
     images = load_subset_images(sub, splits, args.batch_size, args.num_workers)
 
-    model = load_classifier(args.head)
-    live = np.asarray(model.countries)[classes[:, 0]]
-    correct = live == sub.country.to_numpy()
+    model = load_explained_model(args.model, args.head, args.flow_dir, args.ode_steps)
 
     # 1. DINO boxes on the original images
     boxes_path = out / "boxes.json"
@@ -114,7 +121,7 @@ def main():
     regions = [cue_regions(b, s) for b, s in zip(boxes, stuff, strict=True)]
 
     # 3. cue shares of every method's maps
-    maps = {m: load_maps(args.faith_dir / f"maps_{m}.npz", ids) for m in args.methods}
+    maps = {m: load_maps(faith_dir / f"maps_{m}.npz", ids) for m in args.methods}
     maps = {m: v for m, v in maps.items() if v is not None}
     rows = []
     for method, m in maps.items():
