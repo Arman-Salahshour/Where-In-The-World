@@ -1,6 +1,7 @@
 """Explainability (B): which image regions drive the country prediction, and can we trust that.
 
     model           frozen GeoCLIP encoder + country head as one differentiable model
+    flow            the flow model (A) as explained model: GeoLocator, log p(location | image)
     attribution     grad, SmoothGrad, Integrated Gradients, Shapley -> (16, 16) patch maps
     faithfulness    deletion/insertion curves, random baseline, A5 evaluation
     sanity          A6: mean-map similarity, class sensitivity
@@ -40,12 +41,29 @@ from g07.explain.faithfulness import (
     deletion_insertion,
     evaluate_maps,
     load_maps,
+    load_targets,
     patch_ranking,
     random_baseline,
     save_maps,
+    save_targets,
     step_mask,
     summarize,
     target_probs,
+)
+from g07.explain.flow import (
+    CORRECT_KM,
+    FLOW_DIR,
+    FLOW_EXPLAIN_DIR,
+    FLOW_IDS_PATH,
+    ODE_STEPS,
+    GeoLocator,
+    explain_dir,
+    flow_predictions,
+    load_explained_model,
+    load_flow,
+    load_locator,
+    log_density,
+    to_xyz,
 )
 from g07.explain.model import (
     HEAD_PATH,
@@ -71,6 +89,21 @@ from g07.explain.subset import (
 
 __all__ = [
     "A5_METHODS",
+    "CORRECT_KM",
+    "FLOW_DIR",
+    "FLOW_EXPLAIN_DIR",
+    "FLOW_IDS_PATH",
+    "ODE_STEPS",
+    "GeoLocator",
+    "explain_dir",
+    "flow_predictions",
+    "load_explained_model",
+    "load_targets",
+    "save_targets",
+    "load_flow",
+    "load_locator",
+    "log_density",
+    "to_xyz",
     "EXPLAIN_IDS_PATH",
     "FAITHFULNESS_DIR",
     "HEAD_PATH",
