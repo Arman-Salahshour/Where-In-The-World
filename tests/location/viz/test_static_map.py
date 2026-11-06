@@ -11,11 +11,13 @@ import numpy as np
 from g07.location.viz import style
 from g07.location.viz.static_map import (
     density_grid,
+    plot_contours,
     plot_density,
     plot_markers,
     plot_paths,
     plot_points,
     plot_prediction_map,
+    world_grid,
 )
 
 
@@ -97,4 +99,13 @@ def test_markers_do_not_repeat_legend_entries():
     plot_markers(ax, (1.0, 2.0), (3.0, 4.0))
     plot_markers(ax, (1.0, 2.0), (3.0, 4.0))
     assert [t.get_text() for t in ax.get_legend().get_texts()] == ["best guess", "true location"]
+    plt.close(fig)
+
+
+def test_world_grid_and_contours_keep_the_world_view():
+    lats, lons, cells = world_grid()
+    assert cells.shape == (len(lats), len(lons), 2)
+    fig, ax = plt.subplots()
+    plot_contours(ax, lats, lons, cells[..., 0], levels=[0.0, 45.0])
+    assert ax.get_xlim() == (-180, 180)
     plt.close(fig)

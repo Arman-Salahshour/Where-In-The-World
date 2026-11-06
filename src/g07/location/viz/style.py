@@ -21,6 +21,7 @@ PALETTE = ["#5b3a9a", "#e07b39", "#3b7dbf", "#c0508b", "#6a9a3a"]  # one color p
 DENSITY = PALETTE[1]
 TRUTH = "#2e8b3d"
 GUESS = "#1a1a1a"
+CONTOUR = "#1a1a1a"  # level lines of a field
 
 LAT_RANGE = (-58.0, 84.0)  # no images further south or north, and Antarctica is cut off
 LAND_FILE = Path(__file__).parent / "data" / "land_110m.json"

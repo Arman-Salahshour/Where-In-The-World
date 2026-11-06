@@ -4,13 +4,16 @@ Building blocks, each draws one layer on world axes and works for any model:
 
     plot_points          dots where the images are
     plot_density         a density on a lat/lon grid, shaded like terrain (hillshade)
+    plot_contours        labelled level lines of any field on a lat/lon grid
     plot_paths           sampling paths from noise to the answer, with arrows
     plot_markers         true location and best guess
 
-    density_grid         density of a sample cloud on a grid (kernel smoothing of the samples)
+    world_grid           the lat/lon grid that the density and contour layers expect
+    density_grid         density of a sample cloud on that grid (kernel smoothing of the samples)
     plot_prediction_map  all of the above for one prediction
 
 A model only has to give a density array (from samples, or its exact density) and, if wanted, its
+sampling paths.
 """
 
 import numpy as np
@@ -23,12 +26,6 @@ from g07.location.viz import style
 
 STEP_DEG = 1.0  # grid resolution of the density image
 CHUNK = 200  # samples per block, keeps the (grid x samples) matrix small
-
-
-def _unit(lat, lon) -> np.ndarray:
-    """Unit vectors (..., 3) of points given in degrees."""
-    lat, lon = np.broadcast_arrays(np.radians(lat), np.radians(lon))
-    return np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1)
 
 
 def plot_points(
@@ -63,6 +60,17 @@ def plot_points(
     return style.world_axes(ax)
 
 
+def world_grid(step: float = STEP_DEG):
+    """Centres of a regular lat/lon grid over the globe, in degrees.
+
+    Returns lats (n,), lons (m,) and the (lat, lon) of every cell as an array (n, m, 2).
+    """
+    lats = np.arange(-90 + step / 2, 90, step)
+    lons = np.arange(-180 + step / 2, 180, step)
+    cells = np.stack(np.meshgrid(lats, lons, indexing="ij"), axis=-1)
+    return lats, lons, cells
+
+
 def density_grid(samples, kappa_km: float = 300.0, step: float = STEP_DEG):
     """Smooth the samples with a von Mises-Fisher kernel and evaluate it on a lat/lon grid.
 
@@ -71,10 +79,9 @@ def density_grid(samples, kappa_km: float = 300.0, step: float = STEP_DEG):
     Returns lats, lons and the density per steradian with shape (len(lats), len(lons)).
     """
     kappa = vmf.kappa_from_km(kappa_km)
-    lats = np.arange(-90 + step / 2, 90, step)
-    lons = np.arange(-180 + step / 2, 180, step)
-    grid = _unit(lats[:, None], lons[None, :]).reshape(-1, 3)
-    points = _unit(samples[:, 0], samples[:, 1])
+    lats, lons, cells = world_grid(step)
+    grid = sphere.latlon_to_xyz(cells).reshape(-1, 3)
+    points = sphere.latlon_to_xyz(samples)
     # vMF density kappa / (2 pi (1 - exp(-2 kappa))) * exp(kappa (cos - 1)), mean over samples
     norm = kappa / (2 * np.pi * (1 - np.exp(-2 * kappa)))
     total = np.zeros(len(grid))
@@ -123,6 +130,30 @@ def plot_density(
         interpolation="bilinear",
         zorder=2,
     )
+    return style.world_axes(ax)
+
+
+def plot_contours(
+    ax: Axes,
+    lats,
+    lons,
+    values,
+    levels,
+    *,
+    color: str = style.CONTOUR,
+    linewidth: float = 0.6,
+    fmt: str = "%d",
+    fontsize: float = 8,
+) -> Axes:
+    """Labelled level lines of a field on a regular lat/lon grid, e.g. the GeoScore around a point.
+
+    values has the shape (len(lats), len(lons)). Each line connects the places with one level.
+    """
+    style.world_axes(ax)
+    lines = ax.contour(
+        lons, lats, np.asarray(values), levels=levels, colors=color, linewidths=linewidth, zorder=3
+    )
+    ax.clabel(lines, fmt=fmt, fontsize=fontsize)
     return style.world_axes(ax)
 
 
