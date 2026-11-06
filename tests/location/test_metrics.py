@@ -7,11 +7,21 @@ from g07.location.metrics import (
     country_accuracy,
     evaluate_predictions,
     geoscore,
+    mean_distance_km,
+    median_distance_km,
     negative_log_likelihood,
 )
 from g07.location.vmf import kappa_from_km
 
 OSLO = (59.9, 10.7)
+
+
+def test_mean_and_median_distance():
+    distances = np.array([10.0, 10.0, 20_000.0])
+    assert mean_distance_km(distances) == pytest.approx(20_020 / 3)  # pulled up by the far miss
+    assert median_distance_km(distances) == pytest.approx(10.0)  # not
+    with pytest.raises(ValueError):
+        median_distance_km(np.array([]))
 
 
 def test_geoscore_known_values():

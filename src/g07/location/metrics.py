@@ -1,5 +1,7 @@
 """Metrics for location predictions, the same for every model.
 
+    mean_distance_km         mean of the distances, hurt by a few far misses
+    median_distance_km       median of the distances, robust against far misses
     geoscore                 GeoGuessr score of a distance in km
     country_accuracy         share of images with the right country
     negative_log_likelihood  minus the log density at the true location
@@ -17,6 +19,30 @@ from g07.location import sphere, vmf
 
 GEOSCORE_MAX = 5000.0  # points for a perfect guess
 GEOSCORE_DECAY_KM = 1492.7  # the score falls by a factor e every 1492.7 km
+
+
+def mean_distance_km(distances: np.ndarray) -> float:
+    """
+    Input:
+        distances: great circle distances in km, one per image
+    Output:
+        mean: average distance in km, dominated by the largest errors
+    """
+    if len(distances) == 0:
+        raise ValueError("distances must not be empty")
+    return float(np.mean(distances))
+
+
+def median_distance_km(distances: np.ndarray) -> float:
+    """
+    Input:
+        distances: great circle distances in km, one per image
+    Output:
+        median: distance in km that half of the images stay below, robust against far misses
+    """
+    if len(distances) == 0:
+        raise ValueError("distances must not be empty")
+    return float(np.median(distances))
 
 
 def geoscore(distance_km: np.ndarray | float) -> np.ndarray | float:
@@ -101,10 +127,14 @@ def evaluate_predictions(
         rows.extend(
             [
                 ResultRow(
-                    model, split, "haversine_km_mean", float(np.mean(distances)), len(distances)
+                    model, split, "haversine_km_mean", mean_distance_km(distances), len(distances)
                 ),
                 ResultRow(
-                    model, split, "haversine_km_median", float(np.median(distances)), len(distances)
+                    model,
+                    split,
+                    "haversine_km_median",
+                    median_distance_km(distances),
+                    len(distances),
                 ),
                 ResultRow(
                     model,
