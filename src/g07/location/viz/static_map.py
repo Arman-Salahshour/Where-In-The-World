@@ -18,7 +18,7 @@ from matplotlib.axes import Axes
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LightSource
 
-from g07 import sphere
+from g07.location import sphere, vmf
 from g07.location.viz import style
 
 STEP_DEG = 1.0  # grid resolution of the density image
@@ -70,7 +70,7 @@ def density_grid(samples, kappa_km: float = 300.0, step: float = STEP_DEG):
     cloud stays. kappa_km is the width of the kernel in km (about one standard deviation).
     Returns lats, lons and the density per steradian with shape (len(lats), len(lons)).
     """
-    kappa = (sphere.EARTH_RADIUS_KM / kappa_km) ** 2  # vMF: kappa ~ 1 / sigma^2 on the unit sphere
+    kappa = vmf.kappa_from_km(kappa_km)
     lats = np.arange(-90 + step / 2, 90, step)
     lons = np.arange(-180 + step / 2, 180, step)
     grid = _unit(lats[:, None], lons[None, :]).reshape(-1, 3)

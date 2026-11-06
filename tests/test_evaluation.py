@@ -10,7 +10,7 @@ from g07.evaluation import (
     negative_log_likelihood,
 )
 from g07.interfaces import EmbeddingSet, Prediction, VmfMixture
-from g07.sphere import kappa_from_km
+from g07.location.vmf import kappa_from_km
 
 
 def test_haversine_known_equator_distance():

@@ -23,8 +23,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from g07 import sphere
 from g07.interfaces import Prediction
+from g07.location import sphere
 from g07.location.networks import Mlp
 
 TIME_FREQUENCIES = 4
@@ -34,7 +34,7 @@ T_MAX = 1.0 - 1e-6  # t is drawn below 1: the velocity formula divides by 1 - t
 
 def uniform_sphere(n: int, rng: np.random.Generator) -> np.ndarray:
     """n points (lat, lon) drawn uniformly from the globe (a vMF with kappa 0 is uniform)."""
-    return sphere.sample_vmf(np.zeros(2), 0.0, n, rng)
+    return sphere.sample_uniform(n, rng)
 
 
 def path_sample(

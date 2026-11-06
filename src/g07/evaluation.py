@@ -4,8 +4,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from g07 import sphere
 from g07.interfaces import EmbeddingSet, Prediction, ResultRow, VmfMixture
+from g07.location import sphere, vmf
 
 
 def haversine_km(true_coords: np.ndarray, predicted_coords: np.ndarray) -> np.ndarray:
@@ -56,7 +56,7 @@ def negative_log_likelihood(true_coords: np.ndarray, mixtures: Sequence[VmfMixtu
     true_coords = np.asarray(true_coords, dtype=float)
     return np.array(
         [
-            -float(sphere.vmf_mixture_logpdf(t, m.weights, m.mus, m.kappas))
+            -float(vmf.vmf_mixture_logpdf(t, m.weights, m.mus, m.kappas))
             for t, m in zip(true_coords, mixtures, strict=True)
         ]
     )

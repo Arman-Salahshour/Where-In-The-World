@@ -24,7 +24,7 @@ import torch.nn.functional as F
 from torch import nn
 
 from g07 import interfaces as I  # noqa: E741
-from g07 import sphere
+from g07.location import sphere, vmf
 from g07.location.networks import Mlp
 
 KAPPA_MIN = 1.0  # a very wide bump
@@ -149,9 +149,9 @@ class VmfPredictor:
         preds = []
         for i, image_id in enumerate(image_ids):
             w, c, kap = weights[i], centres[i], kappas[i]
-            samples = sphere.sample_vmf_mixture(w, c, kap, self.n_samples, self.rng)
+            samples = vmf.sample_vmf_mixture(w, c, kap, self.n_samples, self.rng)
             # best guess: the component centre where the mixture density is highest
-            point = tuple(c[int(np.argmax(sphere.vmf_mixture_logpdf(c, w, c, kap)))])
+            point = tuple(c[int(np.argmax(vmf.vmf_mixture_logpdf(c, w, c, kap)))])
             preds.append(
                 I.Prediction(
                     image_id, point=point, samples=samples, mixture=I.VmfMixture(w, c, kap)

@@ -19,7 +19,7 @@ from sklearn.neighbors import BallTree
 
 import g07.constants as C
 from g07.data.osv5m import download_images, download_metadata, list_shard, read_metadata
-from g07.sphere import EARTH_RADIUS_KM
+from g07.location.sphere import EARTH_RADIUS_KM
 
 COLUMNS = ["id", "latitude", "longitude", "country", "sequence"]
 

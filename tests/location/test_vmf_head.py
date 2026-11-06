@@ -1,9 +1,9 @@
 import numpy as np
 import torch
 
-from g07 import evaluation, sphere
+from g07 import evaluation
 from g07 import interfaces as I  # noqa: E741
-from g07.location import vmf_head
+from g07.location import sphere, vmf, vmf_head
 
 OSLO, TOKYO = (59.9, 10.7), (35.7, 139.7)
 
@@ -31,7 +31,7 @@ def test_torch_nll_matches_the_numpy_density():
         torch.tensor(kappa).expand(2, -1),
         torch.as_tensor(sphere.latlon_to_xyz(x_ll)),
     )
-    want = -sphere.vmf_mixture_logpdf(x_ll, log_w.exp().numpy()[0], mu_ll, kappa).mean()
+    want = -vmf.vmf_mixture_logpdf(x_ll, log_w.exp().numpy()[0], mu_ll, kappa).mean()
     assert abs(got.item() - want) < 1e-6
 
 

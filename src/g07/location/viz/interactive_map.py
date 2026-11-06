@@ -22,7 +22,7 @@ from folium.plugins import HeatMap
 
 from g07 import constants as C
 from g07 import interfaces as I
-from g07 import sphere
+from g07.location import sphere, vmf
 
 
 def best_guess(pred: I.Prediction) -> tuple[float, float]:
@@ -85,9 +85,7 @@ def demo_prediction(seed: int = 0) -> I.Prediction:
     """A two mode predicion (mostly Norway, partly Japan) -> shows more than one blob"""
     rng = np.random.default_rng(seed)
     mus = np.array([[59.9, 10.7], [35.7, 139.7]])
-    samples = sphere.sample_vmf_mixture(
-        np.array([0.7, 0.3]), mus, np.array([300.0, 300.0]), 300, rng
-    )
+    samples = vmf.sample_vmf_mixture(np.array([0.7, 0.3]), mus, np.array([300.0, 300.0]), 300, rng)
 
     probs = {"NO": 0.55, "SE": 0.15, "JP": 0.3}
     return I.Prediction("demo", probs, (59.9, 10.7), samples)
