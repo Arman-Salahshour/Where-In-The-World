@@ -1,7 +1,6 @@
 """Train country and coordinate MLP baselines on original and text-removed OCR embeddings."""
 
 import argparse
-import csv
 import json
 import random
 from pathlib import Path
@@ -10,10 +9,10 @@ import numpy as np
 import pandas as pd
 import torch
 
-from g07.models.baseline_training import COORD_SCALE
-from g07.models.baseline_training import train_model
-from g07.models.baselines import MLP
 from g07.location.sphere import haversine_km
+from g07.models.baseline_training import COORD_SCALE, train_model
+from g07.models.baselines import MLP
+
 if __package__:
     from scripts.embed_masked_images import load_condition_embeddings
 else:
@@ -75,9 +74,7 @@ def make_validation_split(ids, countries, validation_fraction, seed):
         shuffled = np.asarray(positions, dtype=int)
         rng.shuffle(shuffled)
         shuffled_groups[country] = shuffled
-        allocations[country] = min(
-            int(len(positions) * validation_fraction), len(positions) - 1
-        )
+        allocations[country] = min(int(len(positions) * validation_fraction), len(positions) - 1)
 
     # Step 2: Fill remaining validation slots without eliminating a country from training.
     capacity = sum(len(group) - 1 for group in shuffled_groups.values())
@@ -95,7 +92,7 @@ def make_validation_split(ids, countries, validation_fraction, seed):
         allocations[country] += 1
     is_validation = np.zeros(len(ids), dtype=bool)
     for country, shuffled in shuffled_groups.items():
-        is_validation[shuffled[:allocations[country]]] = True
+        is_validation[shuffled[: allocations[country]]] = True
     return is_validation
 
 
@@ -201,13 +198,15 @@ def train_condition(model_type, condition, embeddings, labels, is_validation, co
         patience=args.patience,
     )
     metrics = score_validation(model, features[val_mask], targets[val_mask], classification)
-    metrics.update({
-        "model": model_type,
-        "condition": condition,
-        "n_train": int(train_mask.sum()),
-        "n_val": int(val_mask.sum()),
-        **model.train_info,
-    })
+    metrics.update(
+        {
+            "model": model_type,
+            "condition": condition,
+            "n_train": int(train_mask.sum()),
+            "n_val": int(val_mask.sum()),
+            **model.train_info,
+        }
+    )
     checkpoint = {
         "state_dict": model.state_dict(),
         "input_dim": input_dim,
@@ -245,14 +244,18 @@ def run(args):
     if not np.isfinite(original_embeddings).all():
         raise ValueError("Original embeddings contain nonfinite values")
 
-    split_frame = pd.DataFrame({
-        "id": ids,
-        "split": np.where(validation, "val", "train"),
-    })
+    split_frame = pd.DataFrame(
+        {
+            "id": ids,
+            "split": np.where(validation, "val", "train"),
+        }
+    )
     split_path = args.output_dir / "train_val_split.parquet"
     if split_path.exists():
         if not pd.read_parquet(split_path).equals(split_frame):
-            raise ValueError("Existing train/validation split differs; choose a new output directory")
+            raise ValueError(
+                "Existing train/validation split differs; choose a new output directory"
+            )
     else:
         split_frame.to_parquet(split_path, index=False)
 
@@ -321,15 +324,18 @@ def parse_args(argv=None):
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--embedding-dir", type=Path,
+        "--embedding-dir",
+        type=Path,
         default=Path("output/embeddings/ocr/ocr_500k/train"),
     )
     parser.add_argument(
-        "--source-dir", type=Path,
+        "--source-dir",
+        type=Path,
         default=Path("output/ocr_500k/train"),
     )
     parser.add_argument(
-        "--output-dir", type=Path,
+        "--output-dir",
+        type=Path,
         default=Path("output/models/ocr_baselines"),
     )
     parser.add_argument("--epochs", type=int, default=100)

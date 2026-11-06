@@ -1,29 +1,32 @@
 """Regression tests for OCR masking, refinement, and the visual smoke demo."""
 
 import json
-from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 from PIL import Image
+from scripts.run_masking_smoke_30 import compare_images, select_images
+
 import g07.constants as C
 from g07.interfaces import Box
-from g07.masking import apply_blackout
-from g07.masking import apply_blur
-from g07.masking import boxes_to_mask
-from g07.masking import crop_and_mask_variants
-from g07.masking import image_dimensions
-from g07.masking import load_ocr_annotations
-from g07.masking import plan_metatext_crop
-from g07.masking import random_area_matched_mask
-from g07.masking import stable_seed
-from scripts.run_masking_smoke_30 import classify_detections
-from scripts.run_masking_smoke_30 import compare_images
-from scripts.run_masking_smoke_30 import select_images
+from g07.masking import (
+    apply_blackout,
+    apply_blur,
+    boxes_to_mask,
+    crop_and_mask_variants,
+    image_dimensions,
+    load_ocr_annotations,
+    plan_metatext_crop,
+    random_area_matched_mask,
+    stable_seed,
+)
+
 
 # Step: Tests formerly in test_masking.py
 def make_box(xyxy):
     return Box(xyxy=xyxy, label="text", score=0.9)
+
 
 def test_mask_matches_text_box():
     mask = boxes_to_mask(100, 80, [make_box((20, 30, 60, 50))])
@@ -31,11 +34,13 @@ def test_mask_matches_text_box():
     expected[30:50, 20:60] = True
     np.testing.assert_array_equal(mask, expected)
 
+
 def test_fractional_box_alignment_within_one_pixel():
     mask = boxes_to_mask(100, 80, [make_box((20.4, 30.4, 59.6, 49.6))])
     expected = np.zeros((80, 100), dtype=bool)
     expected[30:50, 20:60] = True
     np.testing.assert_array_equal(mask, expected)
+
 
 @pytest.mark.parametrize("method", ["blackout", "blur"])
 def test_pixels_outside_mask_unchanged(method):
@@ -50,14 +55,17 @@ def test_pixels_outside_mask_unchanged(method):
     if method == "blackout":
         assert np.all(result[mask] == 0)
 
+
 def test_padding_and_clipping():
     mask = boxes_to_mask(10, 10, [make_box((0, 0, 2, 2))], padding=2)
     assert mask[:4, :4].all()
     assert mask.sum() == 16
 
+
 def test_shape_mismatch_rejected():
     with pytest.raises(ValueError):
         apply_blackout(np.zeros((10, 10, 3), dtype=np.uint8), np.zeros((8, 8), dtype=bool))
+
 
 # Step: Tests formerly in test_masking_pilot.py
 def test_random_area_matched_mask():
@@ -70,12 +78,15 @@ def test_random_area_matched_mask():
     assert first.sum() == mask.sum()
     assert np.array_equal(first, second)
 
+
 def test_empty_mask():
     assert not random_area_matched_mask(np.zeros((5, 5), bool), np.random.default_rng(1)).any()
+
 
 def test_invalid_mask():
     with pytest.raises(ValueError):
         random_area_matched_mask(np.zeros((2, 3, 4)), np.random.default_rng(1))
+
 
 # Step: Tests formerly in test_ocr_mask_variants.py
 def detection(xyxy, is_metatext):
@@ -88,19 +99,26 @@ def detection(xyxy, is_metatext):
     """
     return {"xyxy": xyxy, "is_metatext": is_metatext}
 
+
 def test_top_metatext_crop_removes_margin():
     crop = plan_metatext_crop(
-        100, 100, [detection([10, 2, 60, 10], True)],
+        100,
+        100,
+        [detection([10, 2, 60, 10], True)],
         margin_fraction=0.05,
     )
     assert crop["crop_xyxy"] == [0, 15, 100, 100]
 
+
 def test_bottom_metatext_crop_removes_margin():
     crop = plan_metatext_crop(
-        100, 100, [detection([10, 90, 60, 99], True)],
+        100,
+        100,
+        [detection([10, 90, 60, 99], True)],
         margin_fraction=0.05,
     )
     assert crop["crop_xyxy"] == [0, 0, 100, 85]
+
 
 def test_mixed_crop_and_scene_mask():
     image = np.full((100, 100, 3), 200, dtype=np.uint8)
@@ -108,9 +126,7 @@ def test_mixed_crop_and_scene_mask():
         detection([5, 0, 40, 10], True),
         detection([30, 50, 50, 60], False),
     ]
-    result = crop_and_mask_variants(
-        image, regions, seed=7, mask_padding=0, crop_margin=0.05
-    )
+    result = crop_and_mask_variants(image, regions, seed=7, mask_padding=0, crop_margin=0.05)
     assert result["crop_xyxy"] == [0, 0, 100, 100]
     assert result["text_removed"].shape == (100, 100, 3)
     assert (result["text_removed"][50:60, 30:50] == 0).all()
@@ -119,21 +135,23 @@ def test_mixed_crop_and_scene_mask():
     assert result["text_mask_pixels"] == result["random_mask_pixels"]
     assert result["random_mask_complete"]
     assert np.array_equal(image, np.full_like(image, 200))
-    second = crop_and_mask_variants(
-        image, regions, seed=7, mask_padding=0, crop_margin=0.05
-    )
+    second = crop_and_mask_variants(image, regions, seed=7, mask_padding=0, crop_margin=0.05)
     np.testing.assert_array_equal(result["random_masked"], second["random_masked"])
+
 
 def test_middle_metatext_masked_without_dangerous_crop():
     image = np.full((100, 100, 3), 100, dtype=np.uint8)
     result = crop_and_mask_variants(
-        image, [detection([30, 40, 50, 50], True)],
-        seed=8, mask_padding=0,
+        image,
+        [detection([30, 40, 50, 50], True)],
+        seed=8,
+        mask_padding=0,
     )
     assert result["crop_xyxy"] == [0, 0, 100, 100]
     assert (result["text_removed"][40:50, 30:50] == 0).all()
     assert result["remaining_metatext_count"] == 0
     assert not result["refined_detections"][0]["is_metatext"]
+
 
 def test_no_text_identical_variants():
     image = np.full((30, 30, 3), 128, dtype=np.uint8)
@@ -141,9 +159,11 @@ def test_no_text_identical_variants():
     np.testing.assert_array_equal(result["text_removed"], image)
     np.testing.assert_array_equal(result["random_masked"], image)
 
+
 def test_invalid_crop_rejected():
     with pytest.raises(ValueError):
         plan_metatext_crop(100, 100, [], margin_fraction=-0.1)
+
 
 def test_unplaceable_control_does_not_use_random_pixels():
     """
@@ -167,6 +187,7 @@ def test_unplaceable_control_does_not_use_random_pixels():
     assert result["random_mask_boxes_xyxy"] == []
     np.testing.assert_array_equal(result["random_masked"], image)
 
+
 def test_relocated_control_is_a_rectangle():
     """
     Input:
@@ -188,6 +209,7 @@ def test_relocated_control_is_a_rectangle():
     assert (x1 - x0, y1 - y0) == (20, 10)
     assert (result["random_masked"][y0:y1, x0:x1] == 0).all()
 
+
 def test_mixed_nearby_scene_text_becomes_metatext():
     """
     Input:
@@ -200,16 +222,13 @@ def test_mixed_nearby_scene_text_becomes_metatext():
         detection([10, 90, 40, 98], True),
         detection([45, 91, 80, 99], False),
     ]
-    result = crop_and_mask_variants(
-        image, detections, seed=11, mask_padding=0, crop_margin=0.02
-    )
+    result = crop_and_mask_variants(image, detections, seed=11, mask_padding=0, crop_margin=0.02)
     assert result["bottom_pixels"] > 0
     assert result["text_mask_pixels"] == 0
-    assert [item["is_metatext"] for item in result["refined_detections"]] == [
-        True, True
-    ]
+    assert [item["is_metatext"] for item in result["refined_detections"]] == [True, True]
     assert result["label_changes"][0]["to"] == "metatext"
     assert detections[1]["is_metatext"] is False
+
 
 def test_distant_mixed_labels_become_scene_text():
     """
@@ -223,15 +242,12 @@ def test_distant_mixed_labels_become_scene_text():
         detection([10, 90, 40, 99], True),
         detection([120, 30, 145, 40], False),
     ]
-    result = crop_and_mask_variants(
-        image, detections, seed=15, mask_padding=0, crop_margin=0.02
-    )
+    result = crop_and_mask_variants(image, detections, seed=15, mask_padding=0, crop_margin=0.02)
     assert result["crop_xyxy"] == [0, 0, 200, 100]
     assert (result["text_removed"][90:99, 10:40] == 0).all()
     assert (result["text_removed"][30:40, 120:145] == 0).all()
-    assert all(
-        not item["is_metatext"] for item in result["refined_detections"]
-    )
+    assert all(not item["is_metatext"] for item in result["refined_detections"])
+
 
 def test_near_and_far_scene_text_groups_share_image_label():
     """
@@ -251,6 +267,7 @@ def test_near_and_far_scene_text_groups_share_image_label():
     assert [item["is_metatext"] for item in refined] == [False, False, False]
     assert len(changes) == 1
 
+
 def test_pure_scene_or_metatext_classification_is_unchanged():
     """
     Input:
@@ -265,6 +282,7 @@ def test_pure_scene_or_metatext_classification_is_unchanged():
         refined, changes = refine_metatext_labels(detections, 100, 100)
         assert refined[0]["is_metatext"] is flag
         assert changes == []
+
 
 @pytest.mark.parametrize(
     ("image_id", "boxes", "metatext_index"),
@@ -313,10 +331,7 @@ def test_dashcam_overlay_group_is_refined_and_fully_cropped(
         result: Nearby mixed labels become metatext regardless of anchor box.
     """
     image = np.full((512, 910, 3), 200, dtype=np.uint8)
-    regions = [
-        detection(box, index == metatext_index)
-        for index, box in enumerate(boxes)
-    ]
+    regions = [detection(box, index == metatext_index) for index, box in enumerate(boxes)]
 
     result = crop_and_mask_variants(
         image,
@@ -330,6 +345,7 @@ def test_dashcam_overlay_group_is_refined_and_fully_cropped(
     assert result["text_mask_pixels"] == 0
     assert len(result["label_changes"]) == len(boxes) - 1
     assert image_id in {"407530314064527", "483609196302242"}
+
 
 def test_nearby_group_outside_edge_zone_becomes_scene_text():
     """
@@ -350,6 +366,7 @@ def test_nearby_group_outside_edge_zone_becomes_scene_text():
     assert len(changes) == 1
     assert changes[0]["to"] == "scene_text"
 
+
 def test_top_and_bottom_groups_are_both_cropped():
     """
     Input:
@@ -369,6 +386,7 @@ def test_top_and_bottom_groups_are_both_cropped():
     assert result["top_pixels"] >= 26
     assert result["bottom_pixels"] >= 22
     assert result["text_mask_pixels"] == 0
+
 
 def test_image_level_refinement_never_keeps_both_labels():
     """
@@ -395,6 +413,7 @@ def test_image_level_refinement_never_keeps_both_labels():
     refined, changes = refine_metatext_labels(distant_regions, 200, 100)
     assert not any(item["is_metatext"] for item in refined)
     assert len(changes) == 1
+
 
 # Step: Tests formerly in test_masking_smoke_30_selection.py
 def test_select_images_uses_refined_labels(tmp_path, monkeypatch):
@@ -437,15 +456,17 @@ def test_select_images_uses_refined_labels(tmp_path, monkeypatch):
         ),
     ]
     # A distant scene box overrides nearby mixed pairs.
-    records.append((
-        "mixed_near_and_far",
-        [
-            {"xyxy": [60, 78, 80, 85], "is_metatext": True},
-            {"xyxy": [65, 88, 85, 94], "is_metatext": False},
-            {"xyxy": [5, 5, 20, 15], "is_metatext": False},
-        ],
-        "scene_text_only",
-    ))
+    records.append(
+        (
+            "mixed_near_and_far",
+            [
+                {"xyxy": [60, 78, 80, 85], "is_metatext": True},
+                {"xyxy": [65, 88, 85, 94], "is_metatext": False},
+                {"xyxy": [5, 5, 20, 15], "is_metatext": False},
+            ],
+            "scene_text_only",
+        )
+    )
     rows = []
     annotations = []
     for image_id, detections, _ in records:
@@ -456,23 +477,19 @@ def test_select_images_uses_refined_labels(tmp_path, monkeypatch):
         rows.append({"id": image_id, "image_path": relative})
         annotations.append({"image_id": image_id, "detections": detections})
 
-    (source_dir / "ocr_text.json").write_text(
-        json.dumps(annotations), encoding="utf-8"
-    )
+    (source_dir / "ocr_text.json").write_text(json.dumps(annotations), encoding="utf-8")
     monkeypatch.setattr(C, "OSV5M", image_root)
     monkeypatch.setattr(pd, "read_parquet", lambda _: pd.DataFrame(rows))
 
     selected = select_images(source_dir, number_per_group=1)
-    ids = {
-        group: selected[group][0][0]["id"]
-        for group in selected
-    }
+    ids = {group: selected[group][0][0]["id"] for group in selected}
     assert ids == {
         "metatext_only": "nearby",
         "scene_text_only": "far",
         "no_text": "empty",
     }
     assert selected["metatext_only"][0][0]["id"] == "nearby"
+
 
 def test_selection_does_not_mutate_annotations(tmp_path, monkeypatch):
     """
@@ -491,31 +508,44 @@ def test_selection_does_not_mutate_annotations(tmp_path, monkeypatch):
         Image.fromarray(np.zeros((100, 100, 3), dtype=np.uint8)).save(path)
 
     annotations = [
-        {"image_id": "a", "detections": [
-            {"xyxy": [60, 78, 80, 85], "is_metatext": True},
-            {"xyxy": [65, 88, 85, 94], "is_metatext": False},
-        ]},
-        {"image_id": "b", "detections": [
-            {"xyxy": [60, 78, 80, 85], "is_metatext": True},
-            {"xyxy": [5, 5, 20, 15], "is_metatext": False},
-        ]},
-        {"image_id": "c", "detections": [
-            {"xyxy": [60, 78, 80, 85], "is_metatext": True},
-            {"xyxy": [65, 88, 85, 94], "is_metatext": False},
-            {"xyxy": [5, 5, 20, 15], "is_metatext": False},
-        ]},
+        {
+            "image_id": "a",
+            "detections": [
+                {"xyxy": [60, 78, 80, 85], "is_metatext": True},
+                {"xyxy": [65, 88, 85, 94], "is_metatext": False},
+            ],
+        },
+        {
+            "image_id": "b",
+            "detections": [
+                {"xyxy": [60, 78, 80, 85], "is_metatext": True},
+                {"xyxy": [5, 5, 20, 15], "is_metatext": False},
+            ],
+        },
+        {
+            "image_id": "c",
+            "detections": [
+                {"xyxy": [60, 78, 80, 85], "is_metatext": True},
+                {"xyxy": [65, 88, 85, 94], "is_metatext": False},
+                {"xyxy": [5, 5, 20, 15], "is_metatext": False},
+            ],
+        },
         {"image_id": "d", "detections": []},
     ]
     original = json.dumps(annotations)
     (source_dir / "ocr_text.json").write_text(original, encoding="utf-8")
     monkeypatch.setattr(C, "OSV5M", image_root)
-    monkeypatch.setattr(pd, "read_parquet", lambda _: pd.DataFrame([
-        {"id": rec["image_id"], "image_path": f"{rec['image_id']}.jpg"}
-        for rec in annotations
-    ]))
+    monkeypatch.setattr(
+        pd,
+        "read_parquet",
+        lambda _: pd.DataFrame(
+            [{"id": rec["image_id"], "image_path": f"{rec['image_id']}.jpg"} for rec in annotations]
+        ),
+    )
     selected = select_images(source_dir, number_per_group=1)
     assert len(selected) == 3
     assert (source_dir / "ocr_text.json").read_text(encoding="utf-8") == original
+
 
 # Step: Tests formerly in test_masking_cleanup.py
 def test_overlapping_ocr_boxes_preserve_exact_union_area():
@@ -530,9 +560,7 @@ def test_overlapping_ocr_boxes_preserve_exact_union_area():
         {"xyxy": [12, 12, 42, 32], "is_metatext": False},
         {"xyxy": [30, 22, 65, 42], "is_metatext": False},
     ]
-    result = crop_and_mask_variants(
-        image, detections, seed=8, mask_padding=2
-    )
+    result = crop_and_mask_variants(image, detections, seed=8, mask_padding=2)
 
     assert result["random_mask_complete"]
     assert result["random_mask_pixels"] == result["text_mask_pixels"]
@@ -544,6 +572,7 @@ def test_overlapping_ocr_boxes_preserve_exact_union_area():
     for rect in result["random_mask_boxes_xyxy"]:
         x0, y0, x1, y1 = rect
         assert np.all(control[y0:y1, x0:x1])
+
 
 def test_seed_and_annotation_helpers(tmp_path):
     """
@@ -561,8 +590,10 @@ def test_seed_and_annotation_helpers(tmp_path):
     assert stable_seed("42", 7) == stable_seed("42", 7)
     assert stable_seed("42", 7) != stable_seed("43", 7)
 
+
 def test_smoke_selection_reads_no_images_when_categories_are_single_label(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ):
     """
     Input:
@@ -584,27 +615,30 @@ def test_smoke_selection_reads_no_images_when_categories_are_single_label(
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.touch()
     (source / "ocr_text.json").write_text(
-        json.dumps([
-            {"image_id": image_id, "detections": detections}
-            for image_id, detections in records.items()
-        ]),
+        json.dumps(
+            [
+                {"image_id": image_id, "detections": detections}
+                for image_id, detections in records.items()
+            ]
+        ),
         encoding="utf-8",
     )
     monkeypatch.setattr(C, "OSV5M", image_root)
     monkeypatch.setattr(
         pd,
         "read_parquet",
-        lambda _: pd.DataFrame([
-            {"id": image_id, "image_path": f"{image_id}.jpg"}
-            for image_id in records
-        ]),
+        lambda _: pd.DataFrame(
+            [{"id": image_id, "image_path": f"{image_id}.jpg"} for image_id in records]
+        ),
     )
+
     def fail_open(*args, **kwargs):
         raise AssertionError("Single-label selection must not open images")
 
     monkeypatch.setattr(Image, "open", fail_open)
     selection = select_images(source, number_per_group=1)
     assert all(len(group) == 1 for group in selection.values())
+
 
 def test_dimensions_prefer_annotation_over_image(tmp_path, monkeypatch):
     """
@@ -614,6 +648,7 @@ def test_dimensions_prefer_annotation_over_image(tmp_path, monkeypatch):
     Output:
         result: Dimensions returned directly from OCR metadata.
     """
+
     def fail_open(*args, **kwargs):
         raise AssertionError("Should not open the image")
 
@@ -623,6 +658,7 @@ def test_dimensions_prefer_annotation_over_image(tmp_path, monkeypatch):
         row={"width": 100, "height": 40},
         annotation={"width": 910, "height": 512},
     ) == (910, 512)
+
 
 # Step: Tests formerly in test_metatext_refinement_review.py
 def test_before_after_comparisons_are_saved(tmp_path, monkeypatch):
@@ -645,39 +681,31 @@ def test_before_after_comparisons_are_saved(tmp_path, monkeypatch):
         relative_path = f"images/test/{image_id}.jpg"
         image_path = image_root / relative_path
         image_path.parent.mkdir(parents=True, exist_ok=True)
-        Image.fromarray(
-            np.full((100, 200, 3), 170, dtype=np.uint8)
-        ).save(image_path)
+        Image.fromarray(np.full((100, 200, 3), 170, dtype=np.uint8)).save(image_path)
         rows.append({"id": image_id, "image_path": relative_path})
-        records.append({
-            "image_id": image_id,
-            "detections": [
-                {"xyxy": [10, 90, 35, 99], "is_metatext": True},
-                {"xyxy": [40, 91, 65, 99], "is_metatext": False},
-            ],
-        })
+        records.append(
+            {
+                "image_id": image_id,
+                "detections": [
+                    {"xyxy": [10, 90, 35, 99], "is_metatext": True},
+                    {"xyxy": [40, 91, 65, 99], "is_metatext": False},
+                ],
+            }
+        )
 
-    (source_dir / "ocr_text.json").write_text(
-        json.dumps(records), encoding="utf-8"
-    )
+    (source_dir / "ocr_text.json").write_text(json.dumps(records), encoding="utf-8")
     monkeypatch.setattr(C, "OSV5M", image_root)
-    monkeypatch.setattr(
-        pd, "read_parquet", lambda path: pd.DataFrame(rows)
-    )
+    monkeypatch.setattr(pd, "read_parquet", lambda path: pd.DataFrame(rows))
 
     result = compare_images(source_dir, destination, image_ids, 3, 0.03)
 
     assert len(result) == 2
     assert all(len(record["label_changes"]) == 1 for record in result)
-    assert all(
-        record["label_changes"][0]["to"] == "metatext"
-        for record in result
-    )
+    assert all(record["label_changes"][0]["to"] == "metatext" for record in result)
     for image_id in image_ids:
         assert (destination / f"{image_id}_comparison.png").is_file()
     assert (destination / "comparison_sheet.png").is_file()
     assert (destination / "label_refinement_report.json").is_file()
-
 
 
 def test_text_only_mode_does_not_create_random_controls():
@@ -728,15 +756,11 @@ def test_large_box_near_metatext_demotes_entire_image():
     )
 
     assert result["crop_xyxy"] == [0, 0, 200, 100]
-    assert all(
-        not item["is_metatext"] for item in result["refined_detections"]
-    )
+    assert all(not item["is_metatext"] for item in result["refined_detections"])
     assert result["text_mask_pixels"] > 0
     assert np.all(result["text_removed"][50, 150] == 0)
     assert len(result["label_changes"]) == 1
-    assert result["label_changes"][0]["reason"] == (
-        "metatext_box_outside_top_bottom_30_percent"
-    )
+    assert result["label_changes"][0]["reason"] == ("metatext_box_outside_top_bottom_30_percent")
 
 
 def test_initial_metatext_outside_edge_region_demotes_all_boxes():
@@ -757,10 +781,7 @@ def test_initial_metatext_outside_edge_region_demotes_all_boxes():
 
     assert all(not item["is_metatext"] for item in refined)
     assert len(changes) == 2
-    assert all(
-        item["reason"] == "metatext_box_outside_top_bottom_30_percent"
-        for item in changes
-    )
+    assert all(item["reason"] == "metatext_box_outside_top_bottom_30_percent" for item in changes)
 
 
 def test_metatext_boxes_fully_in_edge_regions_are_preserved():
@@ -829,9 +850,7 @@ def test_random_boxes_prefer_ocr_free_placement():
         "scene_mask_boxes_xyxy": [[5, 5, 15, 15]],
     }
 
-    variant, boxes, fallback = random_boxes_from_donor(
-        image, donor, [], seed=42, attempts=100
-    )
+    variant, boxes, fallback = random_boxes_from_donor(image, donor, [], seed=42, attempts=100)
 
     assert fallback is False
     assert len(boxes) == 1
@@ -853,9 +872,7 @@ def test_random_crop_fallback_when_text_cannot_be_preserved():
     donor = {"height": 100, "crop_xyxy": [0, 20, 80, 100]}
     recipient_ocr = [{"xyxy": [0, 0, 80, 100]}]
 
-    variant, crop, fallback = random_crop_from_donor(
-        image, donor, recipient_ocr, seed=42
-    )
+    variant, crop, fallback = random_crop_from_donor(image, donor, recipient_ocr, seed=42)
 
     assert variant.shape == (80, 80, 3)
     assert crop[3] - crop[1] == 80
@@ -875,21 +892,25 @@ def test_random_assignment_retries_incompatible_recipient(tmp_path, monkeypatch)
     image_root = tmp_path / "images"
     image_root.mkdir()
     for image_id in ("donor", "recipient_a", "recipient_b"):
-        Image.fromarray(
-            np.full((40, 60, 3), 255, dtype=np.uint8)
-        ).save(image_root / f"{image_id}.jpg")
+        Image.fromarray(np.full((40, 60, 3), 255, dtype=np.uint8)).save(
+            image_root / f"{image_id}.jpg"
+        )
     monkeypatch.setattr(C, "OSV5M", image_root)
-    frame = pd.DataFrame([
-        {"id": image_id, "image_path": f"{image_id}.jpg"}
-        for image_id in ("donor", "recipient_a", "recipient_b")
-    ])
-    donors = [{
-        "id": "donor",
-        "operation": "boxes",
-        "width": 60,
-        "height": 40,
-        "scene_mask_boxes_xyxy": [[0, 0, 60, 40]],
-    }]
+    frame = pd.DataFrame(
+        [
+            {"id": image_id, "image_path": f"{image_id}.jpg"}
+            for image_id in ("donor", "recipient_a", "recipient_b")
+        ]
+    )
+    donors = [
+        {
+            "id": "donor",
+            "operation": "boxes",
+            "width": 60,
+            "height": 40,
+            "scene_mask_boxes_xyxy": [[0, 0, 60, 40]],
+        }
+    ]
 
     assignments = create_random_control(
         frame, {}, donors, tmp_path / "output", "random_mask_all_text", 42
@@ -899,5 +920,4 @@ def test_random_assignment_retries_incompatible_recipient(tmp_path, monkeypatch)
     recipient_id, assignment = next(iter(assignments.items()))
     assert recipient_id != "donor"
     assert assignment["overlaps_recipient_text"] is False
-    assert (tmp_path / "output" / "random_mask_all_text" /
-            f"{recipient_id}.jpg").is_file()
+    assert (tmp_path / "output" / "random_mask_all_text" / f"{recipient_id}.jpg").is_file()

@@ -15,14 +15,12 @@ import numpy as np
 import pandas as pd
 import torch
 from PIL import Image
-from torch.utils.data import DataLoader
-from torch.utils.data import Dataset
+from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
 import g07.constants as C
 from g07.data.encoder import load_geo_encoder
-from g07.data.osv5m import image_transforms
-from g07.data.osv5m import read_image
+from g07.data.osv5m import image_transforms, read_image
 
 TEST_CONDITIONS = {
     "experiment_1_original": "experiment_1_original_path",
@@ -120,7 +118,9 @@ def load_rows(split, source_dir, mask_dir):
     if split == "train":
         unknown_ids = set(by_id) - set(frame["id"])
         if unknown_ids:
-            raise ValueError(f"Training manifest IDs not in sample: {list(sorted(unknown_ids))[:3]}")
+            raise ValueError(
+                f"Training manifest IDs not in sample: {list(sorted(unknown_ids))[:3]}"
+            )
     elif set(by_id) != set(frame["id"]):
         raise ValueError("Test manifest and OCR split image IDs differ")
 
@@ -188,7 +188,7 @@ def embed_bank(encoder, name, paths, destination, batch_size, chunk_size, worker
     device = next(encoder.parameters()).device
     bank_dir = destination / name
     for offset in tqdm(range(0, len(items), chunk_size), desc=f"Embed {name}"):
-        chunk = items[offset:offset + chunk_size]
+        chunk = items[offset : offset + chunk_size]
         target = bank_dir / f"{offset // chunk_size:05d}.npz"
         expected_ids = [image_id for image_id, _ in chunk]
         if target.exists():
@@ -242,7 +242,7 @@ def load_condition_embeddings(destination, condition):
                 vectors = chunk["embeddings"]
                 if output is None:
                     output = np.empty((len(ids), vectors.shape[1]), dtype=np.float32)
-                for image_id, vector in zip(chunk_ids, vectors):
+                for image_id, vector in zip(chunk_ids, vectors, strict=False):
                     if image_id in expected:
                         index = positions[image_id]
                         if found[index]:
@@ -299,9 +299,7 @@ def main():
         existing_chunks = list(args.output_dir.glob("*/*.npz"))
         if existing_chunks:
             raise ValueError("Embedding chunks exist without source fingerprints")
-        fingerprint_path.write_text(
-            json.dumps(fingerprints, indent=2), encoding="utf-8"
-        )
+        fingerprint_path.write_text(json.dumps(fingerprints, indent=2), encoding="utf-8")
 
     encoder = load_geo_encoder()
     encoder.eval()
@@ -310,8 +308,13 @@ def main():
         if args.split == "train" and name.startswith("random_mask_"):
             continue
         counts[name] = embed_bank(
-            encoder, name, banks[name], args.output_dir,
-            args.batch_size, args.chunk_size, args.workers,
+            encoder,
+            name,
+            banks[name],
+            args.output_dir,
+            args.batch_size,
+            args.chunk_size,
+            args.workers,
         )
     summary = {
         "split": args.split,
@@ -323,9 +326,7 @@ def main():
         "encoder": "GeoCLIP frozen image tower; OSV5M 224px preprocessing",
         "embedding_dtype": "float16",
     }
-    (args.output_dir / "summary.json").write_text(
-        json.dumps(summary, indent=2), encoding="utf-8"
-    )
+    (args.output_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2), flush=True)
 
 

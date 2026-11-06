@@ -6,10 +6,7 @@ import math
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
-from PIL import ImageFilter
-
-
+from PIL import Image, ImageFilter
 
 
 def stable_seed(image_id, seed):
@@ -20,7 +17,7 @@ def stable_seed(image_id, seed):
     Output:
         value: Deterministic per-image seed.
     """
-    payload = f"{seed}:{image_id}".encode("utf-8")
+    payload = f"{seed}:{image_id}".encode()
     return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big")
 
 
@@ -52,8 +49,7 @@ def load_ocr_detections(path):
         detections: Dictionary of OCR detections indexed by image ID.
     """
     return {
-        image_id: record["detections"]
-        for image_id, record in load_ocr_annotations(path).items()
+        image_id: record["detections"] for image_id, record in load_ocr_annotations(path).items()
     }
 
 
@@ -105,9 +101,7 @@ def boxes_to_mask(width, height, boxes, padding=0):
         mask: boolean array with shape (height, width)
     """
     mask = np.zeros((height, width), dtype=bool)
-    for x0, y0, x1, y1 in _padded_rectangles(
-        width, height, boxes, padding
-    ):
+    for x0, y0, x1, y1 in _padded_rectangles(width, height, boxes, padding):
         mask[y0:y1, x0:x1] = True
     return mask
 
@@ -146,8 +140,6 @@ def apply_blur(image, mask, radius=9):
     return result
 
 
-
-
 def _padded_rectangles(width, height, boxes, padding):
     """
     Input:
@@ -162,9 +154,7 @@ def _padded_rectangles(width, height, boxes, padding):
         raise ValueError("padding must be non-negative")
     rectangles = []
     for box in boxes:
-        x0, y0, x1, y1 = (
-            box["xyxy"] if isinstance(box, dict) else box.xyxy
-        )
+        x0, y0, x1, y1 = box["xyxy"] if isinstance(box, dict) else box.xyxy
         rectangle = (
             max(0, math.floor(x0 - padding)),
             max(0, math.floor(y0 - padding)),
@@ -209,8 +199,7 @@ def _rectangle_groups(rectangles):
         while queue:
             current = queue.pop()
             connected = {
-                other for other in pending
-                if _overlap(rectangles[current], rectangles[other])
+                other for other in pending if _overlap(rectangles[current], rectangles[other])
             }
             pending.difference_update(connected)
             queue.extend(sorted(connected))
@@ -244,12 +233,9 @@ def random_rectangular_mask(width, height, rectangles, seed=42, attempts=100):
     placed_boxes = []
     groups = _rectangle_groups(rectangles)
     groups.sort(
-        key=lambda group: -(
-            max(rectangles[i][2] for i in group)
-            - min(rectangles[i][0] for i in group)
-        ) * (
-            max(rectangles[i][3] for i in group)
-            - min(rectangles[i][1] for i in group)
+        key=lambda group: (
+            -(max(rectangles[i][2] for i in group) - min(rectangles[i][0] for i in group))
+            * (max(rectangles[i][3] for i in group) - min(rectangles[i][1] for i in group))
         )
     )
 
@@ -263,12 +249,12 @@ def random_rectangular_mask(width, height, rectangles, seed=42, attempts=100):
         shape = np.zeros((box_height, box_width), dtype=bool)
         for index in group:
             x0, y0, x1, y1 = rectangles[index]
-            shape[y0 - top:y1 - top, x0 - left:x1 - left] = True
+            shape[y0 - top : y1 - top, x0 - left : x1 - left] = True
 
         for _ in range(attempts):
             x = int(rng.integers(0, width - box_width + 1))
             y = int(rng.integers(0, height - box_height + 1))
-            destination = np.s_[y:y + box_height, x:x + box_width]
+            destination = np.s_[y : y + box_height, x : x + box_width]
             if np.any(forbidden[destination] & shape):
                 continue
             if np.any(relocated[destination] & shape):
@@ -401,8 +387,7 @@ def refine_metatext_labels(
         raise ValueError("metatext_edge_fraction must be in (0, 0.5)")
 
     original_meta = {
-        index for index, detection in enumerate(detections)
-        if detection.get("is_metatext", False)
+        index for index, detection in enumerate(detections) if detection.get("is_metatext", False)
     }
     original_scene = set(range(len(detections))) - original_meta
 
@@ -430,10 +415,8 @@ def refine_metatext_labels(
     bottom_limit = (1 - metatext_edge_fraction) * height
     invalid_metatext = promote_all and any(
         not (
-            (0 <= detection["xyxy"][1]
-             and detection["xyxy"][3] <= edge_limit)
-            or (detection["xyxy"][1] >= bottom_limit
-                and detection["xyxy"][3] <= height)
+            (detection["xyxy"][1] >= 0 and detection["xyxy"][3] <= edge_limit)
+            or (detection["xyxy"][1] >= bottom_limit and detection["xyxy"][3] <= height)
         )
         for detection in detections
     )
@@ -455,13 +438,15 @@ def refine_metatext_labels(
                 reason = "image_level_nearby_mixed_text"
             else:
                 reason = "image_level_distant_mixed_text"
-            changes.append({
-                "index": index,
-                "xyxy": list(detection["xyxy"]),
-                "from": "metatext" if previous else "scene_text",
-                "to": detection["region_type"],
-                "reason": reason,
-            })
+            changes.append(
+                {
+                    "index": index,
+                    "xyxy": list(detection["xyxy"]),
+                    "from": "metatext" if previous else "scene_text",
+                    "to": detection["region_type"],
+                    "reason": reason,
+                }
+            )
 
     return refined, changes
 
@@ -500,10 +485,7 @@ def plan_metatext_crop(
     if not 0 <= vertical_gap_fraction < 1:
         raise ValueError("vertical_gap_fraction must be in [0, 1)")
 
-    metatext = [
-        detection for detection in detections
-        if detection.get("is_metatext", False)
-    ]
+    metatext = [detection for detection in detections if detection.get("is_metatext", False)]
     extra = math.ceil(height * margin_fraction)
     top_end = 0
     bottom_start = height
@@ -519,13 +501,9 @@ def plan_metatext_crop(
         group = [metatext[index] for index in component]
         minimum_top = min(detection["xyxy"][1] for detection in group)
         maximum_bottom = max(detection["xyxy"][3] for detection in group)
-        touches_top = any(
-            detection["xyxy"][1] <= edge_fraction * height
-            for detection in group
-        )
+        touches_top = any(detection["xyxy"][1] <= edge_fraction * height for detection in group)
         touches_bottom = any(
-            detection["xyxy"][3] >= (1 - edge_fraction) * height
-            for detection in group
+            detection["xyxy"][3] >= (1 - edge_fraction) * height for detection in group
         )
 
         if touches_top:
@@ -572,12 +550,19 @@ def project_detections_to_crop(detections, crop_xyxy):
     return boxes
 
 
-def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
-                           crop_margin=0.03, edge_fraction=0.15,
-                           random_attempts=100, refine_labels=True,
-                           horizontal_gap_fraction=0.12,
-                           vertical_gap_fraction=0.06,
-                           generate_random=True):
+def crop_and_mask_variants(
+    image,
+    detections,
+    seed=42,
+    mask_padding=3,
+    crop_margin=0.03,
+    edge_fraction=0.15,
+    random_attempts=100,
+    refine_labels=True,
+    horizontal_gap_fraction=0.12,
+    vertical_gap_fraction=0.06,
+    generate_random=True,
+):
     """
     Input:
         image: RGB NumPy image (height, width, 3).
@@ -599,7 +584,9 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
     height, width = image.shape[:2]
     if refine_labels:
         classified, changes = refine_metatext_labels(
-            detections, width, height,
+            detections,
+            width,
+            height,
             horizontal_gap_fraction=horizontal_gap_fraction,
             vertical_gap_fraction=vertical_gap_fraction,
         )
@@ -619,25 +606,27 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
     cropped = image[y0:y1, x0:x1].copy()
     # Mask scene text and any metatext that cannot safely be edge-cropped.
     to_mask = [
-        detection for detection in classified
-        if not detection.get("is_metatext", False)
-        or detection in crop["remaining_metatext"]
+        detection
+        for detection in classified
+        if not detection.get("is_metatext", False) or detection in crop["remaining_metatext"]
     ]
     boxes = project_detections_to_crop(to_mask, crop["crop_xyxy"])
     text_mask = boxes_to_mask(
-        cropped.shape[1], cropped.shape[0],
+        cropped.shape[1],
+        cropped.shape[0],
         boxes,
         padding=mask_padding,
     )
     random_mask = None
     random_boxes = []
     if generate_random:
-        rectangles = _padded_rectangles(
-            cropped.shape[1], cropped.shape[0], boxes, mask_padding
-        )
+        rectangles = _padded_rectangles(cropped.shape[1], cropped.shape[0], boxes, mask_padding)
         random_mask, random_boxes = random_rectangular_mask(
-            cropped.shape[1], cropped.shape[0], rectangles,
-            seed=seed, attempts=random_attempts,
+            cropped.shape[1],
+            cropped.shape[0],
+            rectangles,
+            seed=seed,
+            attempts=random_attempts,
         )
     return {
         "original": image.copy(),
@@ -646,20 +635,16 @@ def crop_and_mask_variants(image, detections, seed=42, mask_padding=3,
         "cropped": cropped,
         "text_removed": apply_blackout(cropped, text_mask),
         "random_masked": (
-            apply_blackout(cropped, random_mask)
-            if random_mask is not None else None
+            apply_blackout(cropped, random_mask) if random_mask is not None else None
         ),
         "crop_xyxy": crop["crop_xyxy"],
         "mask_xyxy": [box["xyxy"] for box in boxes],
         "top_pixels": crop["top_pixels"],
         "bottom_pixels": crop["bottom_pixels"],
         "text_mask_pixels": int(text_mask.sum()),
-        "random_mask_pixels": (
-            int(random_mask.sum()) if random_mask is not None else None
-        ),
+        "random_mask_pixels": (int(random_mask.sum()) if random_mask is not None else None),
         "random_mask_complete": (
-            bool(random_mask.sum() == text_mask.sum())
-            if random_mask is not None else None
+            bool(random_mask.sum() == text_mask.sum()) if random_mask is not None else None
         ),
         "random_mask_boxes_xyxy": random_boxes,
         "remaining_metatext_count": len(crop["remaining_metatext"]),
@@ -679,7 +664,7 @@ def mask_component_boxes(mask):
     height, width = mask.shape
     visited = np.zeros_like(mask)
     boxes = []
-    for y, x in zip(*np.where(mask)):
+    for y, x in zip(*np.where(mask), strict=False):
         if visited[y, x]:
             continue
         pending = [(int(y), int(x))]
@@ -698,8 +683,12 @@ def mask_component_boxes(mask):
                 (current_y, current_x - 1),
                 (current_y, current_x + 1),
             ):
-                if (0 <= next_y < height and 0 <= next_x < width
-                        and mask[next_y, next_x] and not visited[next_y, next_x]):
+                if (
+                    0 <= next_y < height
+                    and 0 <= next_x < width
+                    and mask[next_y, next_x]
+                    and not visited[next_y, next_x]
+                ):
                     visited[next_y, next_x] = True
                     pending.append((next_y, next_x))
         boxes.append([min_x, min_y, max_x + 1, max_y + 1])

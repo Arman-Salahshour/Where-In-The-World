@@ -7,19 +7,17 @@ import sys
 from pathlib import Path
 
 import pandas as pd
-from PIL import Image
-from PIL import ImageDraw
-from PIL import ImageFont
-from PIL import ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 import g07.constants as C
-from g07.masking import crop_and_mask_variants
-from g07.masking import load_ocr_detections
-from g07.masking import load_rgb_image
-from g07.masking import refine_metatext_labels
-from g07.masking import image_dimensions
-from g07.masking import load_ocr_annotations
-
+from g07.masking import (
+    crop_and_mask_variants,
+    image_dimensions,
+    load_ocr_annotations,
+    load_ocr_detections,
+    load_rgb_image,
+    refine_metatext_labels,
+)
 
 GROUPS = (
     "metatext_only",
@@ -101,14 +99,11 @@ def select_images(
             break
 
     shortages = {
-        group: len(items)
-        for group, items in selected.items()
-        if len(items) < number_per_group
+        group: len(items) for group, items in selected.items() if len(items) < number_per_group
     }
     if shortages:
         counts = ", ".join(
-            f"{group}={len(items)}/{number_per_group}"
-            for group, items in selected.items()
+            f"{group}={len(items)}/{number_per_group}" for group, items in selected.items()
         )
         raise RuntimeError(
             "Insufficient already-downloaded images for the smoke test: "
@@ -134,9 +129,7 @@ def write_subsets(selected, source_output, split):
             destination / "splits.parquet", index=False
         )
         (destination / "ocr_text.json").write_text(
-            json.dumps(
-                [record for _, record in items], ensure_ascii=False, indent=2
-            ),
+            json.dumps([record for _, record in items], ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
@@ -159,9 +152,7 @@ def generate_comparisons(destination, group):
     row_height = panel_height + label_height
     labels = ("Original", "Text removed", "Random boxes")
     font = ImageFont.load_default()
-    sheet = Image.new(
-        "RGB", (panel_width * len(labels), row_height * len(records)), "white"
-    )
+    sheet = Image.new("RGB", (panel_width * len(labels), row_height * len(records)), "white")
 
     for index, record in enumerate(records):
         paths = (
@@ -169,12 +160,10 @@ def generate_comparisons(destination, group):
             Path(record["text_removed_path"]),
             Path(record["random_masked_path"]),
         )
-        comparison = Image.new(
-            "RGB", (panel_width * len(labels), row_height), "white"
-        )
+        comparison = Image.new("RGB", (panel_width * len(labels), row_height), "white")
         draw = ImageDraw.Draw(comparison)
 
-        for column, (label, path) in enumerate(zip(labels, paths)):
+        for column, (label, path) in enumerate(zip(labels, paths, strict=False)):
             with Image.open(path) as opened:
                 preview = opened.convert("RGB")
                 preview.thumbnail((panel_width, panel_height))
@@ -196,7 +185,6 @@ def generate_comparisons(destination, group):
     print(f"{group}: {len(records)} comparisons saved to {destination}", flush=True)
 
 
-
 def build_comparison(images, image_id):
     """
     Input:
@@ -214,9 +202,7 @@ def build_comparison(images, image_id):
     width = 340
     height = 240
     header = 42
-    comparison = Image.new(
-        "RGB", (width * len(labels), height + header), "white"
-    )
+    comparison = Image.new("RGB", (width * len(labels), height + header), "white")
     draw = ImageDraw.Draw(comparison)
     font = ImageFont.load_default()
     for column, label in enumerate(labels):
@@ -227,6 +213,7 @@ def build_comparison(images, image_id):
         draw.text((column * width + 8, 8), label, fill="black", font=font)
         draw.text((column * width + 8, 23), image_id, fill="black", font=font)
     return comparison
+
 
 def compare_images(source_dir, output_dir, image_ids, mask_padding, crop_margin):
     """
@@ -254,9 +241,7 @@ def compare_images(source_dir, output_dir, image_ids, mask_padding, crop_margin)
             raise ValueError(f"Duplicate image ID: {image_id}")
         image_path = C.OSV5M / str(row["image_path"])
         if not image_path.is_file():
-            raise FileNotFoundError(
-                f"Missing {image_path}; download the selected test image first"
-            )
+            raise FileNotFoundError(f"Missing {image_path}; download the selected test image first")
         image = load_rgb_image(image_path)
 
         original = crop_and_mask_variants(
@@ -276,7 +261,8 @@ def compare_images(source_dir, output_dir, image_ids, mask_padding, crop_margin)
             refine_labels=True,
         )
         images = tuple(
-            Image.fromarray(array) for array in (
+            Image.fromarray(array)
+            for array in (
                 original["original"],
                 original["text_removed"],
                 updated["text_removed"],
@@ -318,6 +304,7 @@ def compare_images(source_dir, output_dir, image_ids, mask_padding, crop_margin)
         json.dumps(reports, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return reports
+
 
 def main():
     """

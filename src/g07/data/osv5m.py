@@ -19,10 +19,8 @@ from pathlib import Path
 import pandas as pd
 import torch
 from PIL import Image
-from torch.utils.data import DataLoader
-from torch.utils.data import Dataset
-from torchvision.transforms import InterpolationMode
-from torchvision.transforms import v2
+from torch.utils.data import DataLoader, Dataset
+from torchvision.transforms import InterpolationMode, v2
 from tqdm import tqdm
 
 import g07.constants as C
@@ -30,11 +28,13 @@ from g07.utils import n_cpus
 
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
-from huggingface_hub import HfFileSystem  # noqa: E402
-from huggingface_hub import hf_hub_download  # noqa: E402
-
+from huggingface_hub import (
+    HfFileSystem,  # noqa: E402
+    hf_hub_download,  # noqa: E402
+)
 
 # Step 1: Read metadata and image shards
+
 
 def read_metadata(path, **kwargs):
     """
@@ -118,16 +118,13 @@ def list_shard(split, shard):
         )
     )
 
-    members = {
-        Path(name).stem: name
-        for name in zip_file.namelist()
-        if name.endswith(".jpg")
-    }
+    members = {Path(name).stem: name for name in zip_file.namelist() if name.endswith(".jpg")}
 
     return zip_file, members
 
 
 # Step 2: Retrieve and cache OCR sampling metadata
+
 
 def metadata_rows(split, ids, shards):
     """
@@ -144,9 +141,7 @@ def metadata_rows(split, ids, shards):
     cache_name = f"{split}_shards_{shard_label}.csv"
 
     if len(cache_name.encode("utf-8")) > 240:
-        shard_hash = hashlib.sha256(
-            shard_label.encode("utf-8")
-        ).hexdigest()[:16]
+        shard_hash = hashlib.sha256(shard_label.encode("utf-8")).hexdigest()[:16]
 
         cache_name = f"{split}_shards_sha256_{shard_hash}.csv"
 
@@ -178,10 +173,7 @@ def metadata_rows(split, ids, shards):
             if found == ids:
                 break
 
-    if rows:
-        dataframe = pd.concat(rows, ignore_index=True)
-    else:
-        dataframe = pd.DataFrame()
+    dataframe = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
 
     dataframe.to_csv(cache_path, index=False)
 
@@ -256,6 +248,7 @@ def load_image(path):
 
 
 # Step 5: Define the PyTorch dataset and loader
+
 
 class OSVDataset(Dataset):
     """PyTorch dataset yielding preprocessed images and image IDs."""

@@ -1,4 +1,3 @@
-
 """Tests for OCR conversion into the J1 contract."""
 
 import numpy as np

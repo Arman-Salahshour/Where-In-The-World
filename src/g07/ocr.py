@@ -39,18 +39,16 @@ def detect_text(image, reader, image_id, min_confidence=0.2, return_detections=F
         if x0 >= x1 or y0 >= y1:
             continue
 
-        boxes.append(
-            Box(xyxy=(x0, y0, x1, y1), label="text", score=confidence, source="easyocr")
+        boxes.append(Box(xyxy=(x0, y0, x1, y1), label="text", score=confidence, source="easyocr"))
+        detections.append(
+            {
+                "text": str(text),
+                "confidence": confidence,
+                "xyxy": [x0, y0, x1, y1],
+            }
         )
-        detections.append({
-            "text": str(text),
-            "confidence": confidence,
-            "xyxy": [x0, y0, x1, y1],
-        })
 
-    image_boxes = ImageBoxes(
-        image_id=str(image_id), width=width, height=height, boxes=boxes
-    )
+    image_boxes = ImageBoxes(image_id=str(image_id), width=width, height=height, boxes=boxes)
     if return_detections:
         return image_boxes, detections
     return image_boxes
@@ -94,8 +92,7 @@ def classify_ocr(
         _, y0, _, y1 = detection["xyxy"]
 
         is_metatext = (
-            y0 <= vertical_margin * image_height
-            or y1 >= (1 - vertical_margin) * image_height
+            y0 <= vertical_margin * image_height or y1 >= (1 - vertical_margin) * image_height
         )
 
         overlay_flags.append(bool(is_metatext))

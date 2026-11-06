@@ -6,7 +6,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "make_ocr_sample.py"
 
 
@@ -24,13 +23,9 @@ class FakeReader:
     def readtext(self, image, detail=1):
         kind = int(image[0, 0, 0])
         if kind == 1:
-            return [
-                ([[30, 30], [60, 30], [60, 40], [30, 40]], "ROAD", 0.9)
-            ]
+            return [([[30, 30], [60, 30], [60, 40], [30, 40]], "ROAD", 0.9)]
         if kind == 2:
-            return [
-                ([[90, 1], [99, 1], [99, 7], [90, 7]], "TIME", 0.9)
-            ]
+            return [([[90, 1], [99, 1], [99, 7], [90, 7]], "TIME", 0.9)]
         if kind == 3:
             return [
                 ([[30, 30], [60, 30], [60, 40], [30, 40]], "ROAD", 0.9),
@@ -47,9 +42,7 @@ def read_image(row):
 def test_two_sampling_categories_and_saved_regions():
     sampler = load_sampler()
     rows = [{"id": str(index), "kind": index % 4} for index in range(80)]
-    selected, stats = sampler.collect_balanced(
-        rows, read_image, FakeReader(), 5, 5, 0.3, 42
-    )
+    selected, stats = sampler.collect_balanced(rows, read_image, FakeReader(), 5, 5, 0.3, 42)
     assert stats["targets_met"]
     assert stats["selected_with_text"] == 5
     assert stats["selected_without_text"] == 5
@@ -72,12 +65,8 @@ def test_two_sampling_categories_and_saved_regions():
         for _, _, detections, _ in selected
         for detection in detections
     )
-    again, _ = sampler.collect_balanced(
-        rows, read_image, FakeReader(), 5, 5, 0.3, 42
-    )
-    assert [row["id"] for row, *_ in selected] == [
-        row["id"] for row, *_ in again
-    ]
+    again, _ = sampler.collect_balanced(rows, read_image, FakeReader(), 5, 5, 0.3, 42)
+    assert [row["id"] for row, *_ in selected] == [row["id"] for row, *_ in again]
 
 
 def test_vertical_edge_classification():
@@ -105,7 +94,13 @@ def test_resume_matches_uninterrupted_run(tmp_path):
         "without_text": 40,
     }
     reference, _ = sampler.collect_balanced(
-        rows, read_image, FakeReader(), 40, 40, 0.3, 42,
+        rows,
+        read_image,
+        FakeReader(),
+        40,
+        40,
+        0.3,
+        42,
     )
     checkpoint_path = tmp_path / "checkpoint.pkl"
     calls = {"count": 0}
@@ -118,27 +113,44 @@ def test_resume_matches_uninterrupted_run(tmp_path):
 
     with pytest.raises(KeyboardInterrupt):
         sampler.collect_balanced(
-            rows, interrupted_read, FakeReader(), 40, 40, 0.3, 42,
+            rows,
+            interrupted_read,
+            FakeReader(),
+            40,
+            40,
+            0.3,
+            42,
             checkpoint_path=checkpoint_path,
             checkpoint_key=key,
         )
     assert checkpoint_path.exists()
     resumed, stats = sampler.collect_balanced(
-        rows, read_image, FakeReader(), 40, 40, 0.3, 42,
+        rows,
+        read_image,
+        FakeReader(),
+        40,
+        40,
+        0.3,
+        42,
         checkpoint_path=checkpoint_path,
-        checkpoint_key=key, resume=True,
+        checkpoint_key=key,
+        resume=True,
     )
     assert stats["candidates_examined"] == 100
-    assert [row["id"] for row, *_ in resumed] == [
-        row["id"] for row, *_ in reference
-    ]
+    assert [row["id"] for row, *_ in resumed] == [row["id"] for row, *_ in reference]
 
 
 def test_exhausted_pool():
     sampler = load_sampler()
     rows = [{"id": str(index), "kind": 0} for index in range(6)]
     selected, stats = sampler.collect_balanced(
-        rows, read_image, FakeReader(), 2, 3, 0.3, 42,
+        rows,
+        read_image,
+        FakeReader(),
+        2,
+        3,
+        0.3,
+        42,
     )
     assert not stats["targets_met"]
     assert stats["selected_with_text"] == 0

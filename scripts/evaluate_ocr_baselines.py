@@ -8,20 +8,16 @@ import numpy as np
 import pandas as pd
 import torch
 
-from g07.location.metrics import evaluate_predictions
 from g07.interfaces import EmbeddingSet
-from g07.models.baselines import CoordinatePredictor
-from g07.models.baselines import CountryPredictor
-from g07.models.baselines import MLP
-from g07.models.baseline_training import COORD_SCALE
+from g07.location.metrics import evaluate_predictions
 from g07.location.sphere import haversine_km
+from g07.models.baseline_training import COORD_SCALE
+from g07.models.baselines import MLP, CoordinatePredictor, CountryPredictor
 
 if __package__:
-    from scripts.embed_masked_images import TEST_CONDITIONS
-    from scripts.embed_masked_images import load_condition_embeddings
+    from scripts.embed_masked_images import TEST_CONDITIONS, load_condition_embeddings
 else:
-    from embed_masked_images import TEST_CONDITIONS
-    from embed_masked_images import load_condition_embeddings
+    from embed_masked_images import TEST_CONDITIONS, load_condition_embeddings
 
 TRAIN_CONDITIONS = ("original", "all_text_removed")
 MODEL_TYPES = ("country", "coordinate")
@@ -65,9 +61,7 @@ def load_test_metadata(path, ids):
     frame["country"] = frame["country"].fillna("").astype(str)
     frame["latitude"] = pd.to_numeric(frame["latitude"], errors="coerce")
     frame["longitude"] = pd.to_numeric(frame["longitude"], errors="coerce")
-    source_category = frame["image_path"].astype(str).map(
-        lambda name: Path(name).parent.name
-    )
+    source_category = frame["image_path"].astype(str).map(lambda name: Path(name).parent.name)
     if not source_category.isin({"text", "no_text"}).all():
         raise ValueError("Expected test image paths under text/ or no_text/")
     frame["ocr_group"] = source_category
@@ -158,7 +152,9 @@ def build_prediction_frame(dataset, predictions, labels, model_type, assigned_ba
     frame["haversine_km"] = np.nan
 
     if model_type == "country":
-        predicted_countries = [max(pred.country_probs, key=pred.country_probs.get) for pred in predictions]
+        predicted_countries = [
+            max(pred.country_probs, key=pred.country_probs.get) for pred in predictions
+        ]
         frame["pred_country"] = predicted_countries
         frame["confidence"] = [max(pred.country_probs.values()) for pred in predictions]
         valid = frame["country"] != ""
@@ -176,9 +172,7 @@ def build_prediction_frame(dataset, predictions, labels, model_type, assigned_ba
         valid = np.isfinite(true_coords).all(axis=1)
         valid &= (np.abs(true_coords[:, 0]) <= 90) & (np.abs(true_coords[:, 1]) <= 180)
         if valid.any():
-            frame.loc[valid, "haversine_km"] = haversine_km(
-                true_coords[valid], coords[valid]
-            )
+            frame.loc[valid, "haversine_km"] = haversine_km(true_coords[valid], coords[valid])
     else:
         raise ValueError(f"Unknown model type: {model_type}")
     return frame
@@ -216,20 +210,20 @@ def summarize_predictions(frame, model_type, train_condition, test_condition):
             metrics["haversine_km_mean"] = float(values.mean())
             metrics["haversine_km_median"] = float(np.median(values))
             for threshold in DISTANCE_THRESHOLDS_KM:
-                metrics[f"accuracy_within_{threshold}_km"] = float(
-                    (values <= threshold).mean()
-                )
+                metrics[f"accuracy_within_{threshold}_km"] = float((values <= threshold).mean())
         for metric, value in metrics.items():
-            rows.append({
-                "model": model_type,
-                "training_condition": train_condition,
-                "test_condition": test_condition,
-                "experiment": CONDITION_LABELS[test_condition],
-                "subgroup": subgroup,
-                "metric": metric,
-                "value": value,
-                "n": len(values),
-            })
+            rows.append(
+                {
+                    "model": model_type,
+                    "training_condition": train_condition,
+                    "test_condition": test_condition,
+                    "experiment": CONDITION_LABELS[test_condition],
+                    "subgroup": subgroup,
+                    "metric": metric,
+                    "value": value,
+                    "n": len(values),
+                }
+            )
     return rows
 
 
@@ -257,20 +251,23 @@ def compare_conditions(predictions, model_type, training_condition):
                 selected &= left_frame["ocr_group"] == subgroup
             if not selected.any():
                 continue
-            delta = (
-                left_frame.loc[selected, value_column].to_numpy(dtype=np.float64)
-                - right_frame.loc[selected, value_column].to_numpy(dtype=np.float64)
+            delta = left_frame.loc[selected, value_column].to_numpy(
+                dtype=np.float64
+            ) - right_frame.loc[selected, value_column].to_numpy(dtype=np.float64)
+            rows.append(
+                {
+                    "model": model_type,
+                    "training_condition": training_condition,
+                    "left_condition": left,
+                    "right_condition": right,
+                    "subgroup": subgroup,
+                    "metric": "country_accuracy_delta"
+                    if model_type == "country"
+                    else "mean_error_delta_km",
+                    "mean_delta": float(delta.mean()),
+                    "n": len(delta),
+                }
             )
-            rows.append({
-                "model": model_type,
-                "training_condition": training_condition,
-                "left_condition": left,
-                "right_condition": right,
-                "subgroup": subgroup,
-                "metric": "country_accuracy_delta" if model_type == "country" else "mean_error_delta_km",
-                "mean_delta": float(delta.mean()),
-                "n": len(delta),
-            })
     return rows
 
 
@@ -318,16 +315,15 @@ def evaluate_run(args):
             )
 
     # Step 2: Evaluate five test conditions against all four frozen MLPs.
-    stored_predictions = {(model_type, condition): {} for model_type in MODEL_TYPES
-                          for condition in TRAIN_CONDITIONS}
+    stored_predictions = {
+        (model_type, condition): {} for model_type in MODEL_TYPES for condition in TRAIN_CONDITIONS
+    }
     metric_rows = []
     for test_condition in TEST_CONDITIONS:
         if test_condition == "experiment_1_original":
             features = first_embeddings
         else:
-            condition_ids, features = load_condition_embeddings(
-                args.embedding_dir, test_condition
-            )
+            condition_ids, features = load_condition_embeddings(args.embedding_dir, test_condition)
             if condition_ids != ids or features.shape != first_embeddings.shape:
                 raise ValueError(f"Test embedding alignment differs: {test_condition}")
         dataset = make_embedding_set(ids, features, labels)
@@ -383,19 +379,23 @@ def parse_args(argv=None):
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--embedding-dir", type=Path,
+        "--embedding-dir",
+        type=Path,
         default=Path("output/embeddings/ocr/ocr_test_18k/test"),
     )
     parser.add_argument(
-        "--source-dir", type=Path,
+        "--source-dir",
+        type=Path,
         default=Path("output/ocr_test_18k/test"),
     )
     parser.add_argument(
-        "--model-dir", type=Path,
+        "--model-dir",
+        type=Path,
         default=Path("output/models/ocr_baselines"),
     )
     parser.add_argument(
-        "--output-dir", type=Path,
+        "--output-dir",
+        type=Path,
         default=Path("output/evaluation/ocr_baselines"),
     )
     parser.add_argument("--overwrite", action="store_true")

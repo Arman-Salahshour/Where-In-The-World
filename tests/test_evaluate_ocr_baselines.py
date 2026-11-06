@@ -6,15 +6,15 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
+from scripts.evaluate_ocr_baselines import (
+    compare_conditions,
+    evaluate_run,
+    load_checkpoint,
+    load_test_metadata,
+    parse_args,
+)
 
 from g07.models.baselines import MLP
-from scripts.evaluate_ocr_baselines import build_prediction_frame
-from scripts.evaluate_ocr_baselines import compare_conditions
-from scripts.evaluate_ocr_baselines import evaluate_run
-from scripts.evaluate_ocr_baselines import load_checkpoint
-from scripts.evaluate_ocr_baselines import load_test_metadata
-from scripts.evaluate_ocr_baselines import parse_args
-from scripts.evaluate_ocr_baselines import summarize_predictions
 
 
 @pytest.fixture(autouse=True)
@@ -64,14 +64,17 @@ def save_checkpoint(directory, model_type, condition, input_dim):
     output_dim = 2
     torch.manual_seed(3)
     model = MLP(input_dim, output_dim)
-    torch.save({
-        "state_dict": model.state_dict(),
-        "input_dim": input_dim,
-        "model_type": model_type,
-        "training_condition": condition,
-        "countries": ["BE", "NO"] if model_type == "country" else None,
-        "coordinate_scale": [90.0, 180.0] if model_type == "coordinate" else None,
-    }, directory / f"{model_type}_{condition}.pt")
+    torch.save(
+        {
+            "state_dict": model.state_dict(),
+            "input_dim": input_dim,
+            "model_type": model_type,
+            "training_condition": condition,
+            "countries": ["BE", "NO"] if model_type == "country" else None,
+            "coordinate_scale": [90.0, 180.0] if model_type == "coordinate" else None,
+        },
+        directory / f"{model_type}_{condition}.pt",
+    )
 
 
 def test_test_labels_are_matched_by_id(tmp_path):
@@ -82,13 +85,15 @@ def test_test_labels_are_matched_by_id(tmp_path):
         result: Labels match IDs and OCR groups come from the image paths.
     """
     path = tmp_path / "splits.parquet"
-    pd.DataFrame({
-        "id": ["2", "1"],
-        "country": ["NO", "BE"],
-        "latitude": [60.0, 50.0],
-        "longitude": [10.0, 4.0],
-        "image_path": ["images/test/no_text/2.jpg", "images/test/text/1.jpg"],
-    }).to_parquet(path, index=False)
+    pd.DataFrame(
+        {
+            "id": ["2", "1"],
+            "country": ["NO", "BE"],
+            "latitude": [60.0, 50.0],
+            "longitude": [10.0, 4.0],
+            "image_path": ["images/test/no_text/2.jpg", "images/test/text/1.jpg"],
+        }
+    ).to_parquet(path, index=False)
     frame = load_test_metadata(path, ["1", "2"])
     assert frame["country"].tolist() == ["BE", "NO"]
     assert frame["ocr_group"].tolist() == ["text", "no_text"]
@@ -136,35 +141,49 @@ def test_full_evaluation_produces_twenty_prediction_sets(tmp_path):
     write_bank(embedding_dir, "random_mask_metadata", ids[4:6], random_meta)
     write_bank(embedding_dir, "random_mask_all_text", ids[6:8], random_all)
 
-    assignments = pd.DataFrame({
-        "id": ids,
-        "experiment_1_original": ["original"] * 10,
-        "experiment_2_metadata_removed": ["masked_images"] + ["original"] * 9,
-        "experiment_3_all_text_removed": ["masked_images"] * 2 + ["original"] * 8,
-        "experiment_4_random_metadata": ["original"] * 4 + ["random_mask_metadata"] * 2 + ["original"] * 4,
-        "experiment_5_random_all_text": ["original"] * 6 + ["random_mask_all_text"] * 2 + ["original"] * 2,
-    })
+    assignments = pd.DataFrame(
+        {
+            "id": ids,
+            "experiment_1_original": ["original"] * 10,
+            "experiment_2_metadata_removed": ["masked_images"] + ["original"] * 9,
+            "experiment_3_all_text_removed": ["masked_images"] * 2 + ["original"] * 8,
+            "experiment_4_random_metadata": ["original"] * 4
+            + ["random_mask_metadata"] * 2
+            + ["original"] * 4,
+            "experiment_5_random_all_text": ["original"] * 6
+            + ["random_mask_all_text"] * 2
+            + ["original"] * 2,
+        }
+    )
     assignments.to_parquet(embedding_dir / "assignments.parquet", index=False)
-    pd.DataFrame({
-        "id": ids[::-1],
-        "image_path": [
-            f"images/test/{'text' if int(image_id) < 2 else 'no_text'}/{image_id}.jpg"
-            for image_id in ids[::-1]
-        ],
-        "country": ["BE" if int(image_id) % 2 else "NO" for image_id in ids[::-1]],
-        "latitude": np.linspace(40.0, 60.0, 10),
-        "longitude": np.linspace(0.0, 20.0, 10),
-    }).to_parquet(source_dir / "splits.parquet", index=False)
+    pd.DataFrame(
+        {
+            "id": ids[::-1],
+            "image_path": [
+                f"images/test/{'text' if int(image_id) < 2 else 'no_text'}/{image_id}.jpg"
+                for image_id in ids[::-1]
+            ],
+            "country": ["BE" if int(image_id) % 2 else "NO" for image_id in ids[::-1]],
+            "latitude": np.linspace(40.0, 60.0, 10),
+            "longitude": np.linspace(0.0, 20.0, 10),
+        }
+    ).to_parquet(source_dir / "splits.parquet", index=False)
     for model_type in ("country", "coordinate"):
         for condition in ("original", "all_text_removed"):
             save_checkpoint(model_dir, model_type, condition, 6)
 
-    args = parse_args([
-        "--embedding-dir", str(embedding_dir),
-        "--source-dir", str(source_dir),
-        "--model-dir", str(model_dir),
-        "--output-dir", str(output_dir),
-    ])
+    args = parse_args(
+        [
+            "--embedding-dir",
+            str(embedding_dir),
+            "--source-dir",
+            str(source_dir),
+            "--model-dir",
+            str(model_dir),
+            "--output-dir",
+            str(output_dir),
+        ]
+    )
     evaluate_run(args)
 
     prediction_files = list(output_dir.glob("*/*/experiment_*.parquet"))
@@ -181,7 +200,8 @@ def test_full_evaluation_produces_twenty_prediction_sets(tmp_path):
     assert set(metrics["model"]) == {"country", "coordinate"}
     assert len(paired) > 0
     assert set(paired["left_condition"]) >= {
-        "experiment_2_metadata_removed", "experiment_3_all_text_removed"
+        "experiment_2_metadata_removed",
+        "experiment_3_all_text_removed",
     }
     config = json.loads((output_dir / "evaluation_config.json").read_text())
     assert config["n_images"] == 10
@@ -196,28 +216,35 @@ def test_comparison_uses_paired_image_ids():
     Output:
         result: Comparison matches on IDs rather than positional row order.
     """
-    base = pd.DataFrame({
-        "id": ["a", "b"],
-        "country_correct": [1.0, 0.0],
-        "ocr_group": ["text", "no_text"],
-    })
-    changed = pd.DataFrame({
-        "id": ["b", "a"],
-        "country_correct": [1.0, 0.0],
-        "ocr_group": ["no_text", "text"],
-    })
+    base = pd.DataFrame(
+        {
+            "id": ["a", "b"],
+            "country_correct": [1.0, 0.0],
+            "ocr_group": ["text", "no_text"],
+        }
+    )
+    changed = pd.DataFrame(
+        {
+            "id": ["b", "a"],
+            "country_correct": [1.0, 0.0],
+            "ocr_group": ["no_text", "text"],
+        }
+    )
     conditions = {
         condition: base.copy()
         for condition in (
-            "experiment_1_original", "experiment_2_metadata_removed",
-            "experiment_3_all_text_removed", "experiment_4_random_metadata",
+            "experiment_1_original",
+            "experiment_2_metadata_removed",
+            "experiment_3_all_text_removed",
+            "experiment_4_random_metadata",
             "experiment_5_random_all_text",
         )
     }
     conditions["experiment_2_metadata_removed"] = changed
     comparisons = compare_conditions(conditions, "country", "original")
     target = [
-        row for row in comparisons
+        row
+        for row in comparisons
         if row["left_condition"] == "experiment_2_metadata_removed"
         and row["right_condition"] == "experiment_1_original"
         and row["subgroup"] == "text"

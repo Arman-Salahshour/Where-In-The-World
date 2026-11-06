@@ -6,11 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
-
-from scripts.train_ocr_baselines import load_labels
-from scripts.train_ocr_baselines import make_validation_split
-from scripts.train_ocr_baselines import parse_args
-from scripts.train_ocr_baselines import run
+from scripts.train_ocr_baselines import load_labels, make_validation_split, parse_args, run
 
 
 @pytest.fixture(autouse=True)
@@ -73,12 +69,14 @@ def test_labels_align_by_id_not_parquet_row_order(tmp_path):
         result: IDs control label ordering and missing IDs fail.
     """
     path = tmp_path / "splits.parquet"
-    pd.DataFrame({
-        "id": ["2", "1"],
-        "country": ["BE", "NO"],
-        "latitude": [50.0, 60.0],
-        "longitude": [4.0, 10.0],
-    }).to_parquet(path, index=False)
+    pd.DataFrame(
+        {
+            "id": ["2", "1"],
+            "country": ["BE", "NO"],
+            "latitude": [50.0, 60.0],
+            "longitude": [4.0, 10.0],
+        }
+    ).to_parquet(path, index=False)
     aligned = load_labels(path, ["1", "2"])
     assert aligned["country"].tolist() == ["NO", "BE"]
     with pytest.raises(ValueError, match="differ"):
@@ -103,28 +101,40 @@ def test_run_writes_four_compatible_checkpoints(tmp_path):
     modified = originals.copy()
     modified[:5] += np.float16(0.5)
 
-    pd.DataFrame({
-        "id": ids,
-        "country": ["NO", "BE"] * 10,
-        "latitude": np.linspace(45, 60, 20),
-        "longitude": np.linspace(3, 15, 20),
-    }).to_parquet(source_dir / "splits.parquet", index=False)
-    pd.DataFrame({
-        "id": ids,
-        "original": ["original"] * 20,
-        "all_text_removed": ["masked_images"] * 5 + ["original"] * 15,
-    }).to_parquet(embedding_dir / "assignments.parquet", index=False)
+    pd.DataFrame(
+        {
+            "id": ids,
+            "country": ["NO", "BE"] * 10,
+            "latitude": np.linspace(45, 60, 20),
+            "longitude": np.linspace(3, 15, 20),
+        }
+    ).to_parquet(source_dir / "splits.parquet", index=False)
+    pd.DataFrame(
+        {
+            "id": ids,
+            "original": ["original"] * 20,
+            "all_text_removed": ["masked_images"] * 5 + ["original"] * 15,
+        }
+    ).to_parquet(embedding_dir / "assignments.parquet", index=False)
     write_bank(embedding_dir, "original", ids, originals)
     write_bank(embedding_dir, "masked_images", ids[:5], modified[:5])
 
-    args = parse_args([
-        "--embedding-dir", str(embedding_dir),
-        "--source-dir", str(source_dir),
-        "--output-dir", str(output_dir),
-        "--epochs", "2",
-        "--batch-size", "8",
-        "--patience", "2",
-    ])
+    args = parse_args(
+        [
+            "--embedding-dir",
+            str(embedding_dir),
+            "--source-dir",
+            str(source_dir),
+            "--output-dir",
+            str(output_dir),
+            "--epochs",
+            "2",
+            "--batch-size",
+            "8",
+            "--patience",
+            "2",
+        ]
+    )
     run(args)
 
     split = pd.read_parquet(output_dir / "train_val_split.parquet")

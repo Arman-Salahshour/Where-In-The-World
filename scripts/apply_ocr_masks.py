@@ -11,10 +11,7 @@ from PIL import Image
 from tqdm import tqdm
 
 import g07.constants as C
-from g07.masking import crop_and_mask_variants
-from g07.masking import load_ocr_detections
-from g07.masking import load_rgb_image
-from g07.masking import stable_seed
+from g07.masking import crop_and_mask_variants, load_ocr_detections, load_rgb_image, stable_seed
 
 
 def save_variant(image, target):
@@ -102,16 +99,13 @@ def random_crop_from_donor(image, donor, detections, seed):
         total_text_area += box_width * box_height
         scores += box_width * np.maximum(
             0.0,
-            np.minimum(bottom, possible_tops + keep_height)
-            - np.maximum(top, possible_tops),
+            np.minimum(bottom, possible_tops + keep_height) - np.maximum(top, possible_tops),
         )
     options = possible_tops[scores == scores.max()]
     rng = np.random.default_rng(seed)
     top = int(rng.choice(options))
     bottom = top + keep_height
-    overlap_fallback = bool(
-        total_text_area - float(scores[top]) > 1e-6
-    )
+    overlap_fallback = bool(total_text_area - float(scores[top]) > 1e-6)
     return image[top:bottom].copy(), [0, top, width, bottom], overlap_fallback
 
 
@@ -173,9 +167,7 @@ def random_boxes_from_donor(image, donor, detections, seed, attempts=100):
             return apply_random_boxes(image, boxes), boxes, False
 
     boxes = sample_boxes()
-    return apply_random_boxes(image, boxes), boxes, overlaps_ocr(
-        boxes, detections
-    )
+    return apply_random_boxes(image, boxes), boxes, overlaps_ocr(boxes, detections)
 
 
 def create_random_control(frame, annotations, donors, destination, condition, seed):
@@ -210,9 +202,7 @@ def create_random_control(frame, annotations, donors, destination, condition, se
                     "export the full 18K test dataset first"
                 )
             image = load_rgb_image(path)
-            image_seed = stable_seed(
-                f"{condition}:{donor['id']}:{image_id}", seed
-            )
+            image_seed = stable_seed(f"{condition}:{donor['id']}:{image_id}", seed)
             try:
                 if donor["operation"] == "crop":
                     variant, geometry, overlap_fallback = random_crop_from_donor(
@@ -234,20 +224,23 @@ def create_random_control(frame, annotations, donors, destination, condition, se
                 "operation": donor["operation"],
                 "donor_image_id": donor["id"],
                 "random_seed": image_seed,
-                "random_mask_placement": (
-                    "fallback_overlap" if overlap_fallback else "ocr_free"
-                ),
+                "random_mask_placement": ("fallback_overlap" if overlap_fallback else "ocr_free"),
                 "overlaps_recipient_text": overlap_fallback,
                 geometry_key: geometry,
             }
             break
         else:
+            geometry = (
+                donor["crop_xyxy"]
+                if donor["operation"] == "crop"
+                else donor["scene_mask_boxes_xyxy"]
+            )
             raise ValueError(
                 f"Could only generate {len(assignments)} of {len(donors)} "
                 f"requested random treatments for {condition}. "
                 f"Unplaceable donor image_id={donor['id']}, "
                 f"operation={donor['operation']}, "
-                f"geometry={donor['crop_xyxy'] if donor['operation'] == 'crop' else donor['scene_mask_boxes_xyxy']}"
+                f"geometry={geometry}"
             )
     return assignments
 
@@ -264,15 +257,10 @@ def run_all_experiments(args, frame, annotations, source_dir, destination):
         result: Saves all actual and randomly assigned experimental variants.
     """
     text_rows = frame.loc[
-        frame["id"].astype(str).isin(
-            image_id for image_id, boxes in annotations.items() if boxes
-        )
+        frame["id"].astype(str).isin(image_id for image_id, boxes in annotations.items() if boxes)
     ]
     if len(text_rows) != args.expected_images:
-        raise ValueError(
-            f"Expected {args.expected_images} text images; "
-            f"found {len(text_rows)}"
-        )
+        raise ValueError(f"Expected {args.expected_images} text images; found {len(text_rows)}")
 
     records = {}
     crop_donors = []
@@ -281,7 +269,8 @@ def run_all_experiments(args, frame, annotations, source_dir, destination):
 
     # Step 1: Process only the 2,000 original OCR-positive images.
     for row in tqdm(
-        text_rows.itertuples(index=False), total=len(text_rows),
+        text_rows.itertuples(index=False),
+        total=len(text_rows),
         desc="Actual text removal",
     ):
         image_id = str(row.id)
@@ -304,22 +293,26 @@ def run_all_experiments(args, frame, annotations, source_dir, destination):
         except ValueError as exc:
             destination.mkdir(parents=True, exist_ok=True)
             error_path = destination / "masking_error.json"
-            error_path.write_text(json.dumps({
-                "image_id": image_id,
-                "image_path": str(image_path),
-                "image_dimensions": list(image.shape[:2]),
-                "detections": annotations[image_id],
-                "error": str(exc),
-            }, indent=2), encoding="utf-8")
+            error_path.write_text(
+                json.dumps(
+                    {
+                        "image_id": image_id,
+                        "image_path": str(image_path),
+                        "image_dimensions": list(image.shape[:2]),
+                        "detections": annotations[image_id],
+                        "error": str(exc),
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
             raise ValueError(
-                f"Actual masking failed for {image_id}; "
-                f"details at {error_path}: {exc}"
+                f"Actual masking failed for {image_id}; details at {error_path}: {exc}"
             ) from exc
 
         refined = result["refined_detections"]
         category = (
-            "metatext_only" if all(box["is_metatext"] for box in refined)
-            else "scene_text_only"
+            "metatext_only" if all(box["is_metatext"] for box in refined) else "scene_text_only"
         )
         has_crop = bool(result["top_pixels"] or result["bottom_pixels"])
         has_mask = bool(result["text_mask_pixels"])
@@ -357,14 +350,22 @@ def run_all_experiments(args, frame, annotations, source_dir, destination):
 
     # Step 2: Assign metatext-sized random crops across all 18K images.
     random_meta = create_random_control(
-        frame, annotations, crop_donors, destination,
-        "random_mask_metadata", args.seed + 1,
+        frame,
+        annotations,
+        crop_donors,
+        destination,
+        "random_mask_metadata",
+        args.seed + 1,
     )
 
     # Step 3: Assign equal numbers of random crops and boxes across all 18K.
     random_all = create_random_control(
-        frame, annotations, crop_donors + box_donors, destination,
-        "random_mask_all_text", args.seed + 2,
+        frame,
+        annotations,
+        crop_donors + box_donors,
+        destination,
+        "random_mask_all_text",
+        args.seed + 2,
     )
 
     # Step 4: Reference original images when a condition does not transform them.
@@ -372,36 +373,37 @@ def run_all_experiments(args, frame, annotations, source_dir, destination):
     for row in frame.itertuples(index=False):
         image_id = str(row.id)
         original_path = str(C.OSV5M / str(row.image_path))
-        record = records.get(image_id, {
-            "id": image_id,
-            "classification": "no_text",
-            "actual_operation": None,
-            "masked_images_path": None,
-        })
+        record = records.get(
+            image_id,
+            {
+                "id": image_id,
+                "classification": "no_text",
+                "actual_operation": None,
+                "masked_images_path": None,
+            },
+        )
         actual_path = record["masked_images_path"]
         is_meta = record["classification"] == "metatext_only"
-        record.update({
-            "original_path": original_path,
-            "experiment_1_original_path": original_path,
-            "experiment_2_metadata_removed_path": (
-                actual_path if is_meta else original_path
-            ),
-            "experiment_3_all_text_removed_path": actual_path or original_path,
-            "experiment_4_random_metadata_path": (
-                random_meta.get(image_id, {}).get("path", original_path)
-            ),
-            "experiment_5_random_all_text_path": (
-                random_all.get(image_id, {}).get("path", original_path)
-            ),
-            "random_metadata": random_meta.get(image_id),
-            "random_all_text": random_all.get(image_id),
-        })
+        record.update(
+            {
+                "original_path": original_path,
+                "experiment_1_original_path": original_path,
+                "experiment_2_metadata_removed_path": (actual_path if is_meta else original_path),
+                "experiment_3_all_text_removed_path": actual_path or original_path,
+                "experiment_4_random_metadata_path": (
+                    random_meta.get(image_id, {}).get("path", original_path)
+                ),
+                "experiment_5_random_all_text_path": (
+                    random_all.get(image_id, {}).get("path", original_path)
+                ),
+                "random_metadata": random_meta.get(image_id),
+                "random_all_text": random_all.get(image_id),
+            }
+        )
         manifest.append(record)
 
     destination.mkdir(parents=True, exist_ok=True)
-    (destination / "manifest.json").write_text(
-        json.dumps(manifest, indent=2), encoding="utf-8"
-    )
+    (destination / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     summary = {
         "total_test_images": len(frame),
         "text_images": len(text_rows),
@@ -421,22 +423,34 @@ def run_all_experiments(args, frame, annotations, source_dir, destination):
         json.dumps(summary, indent=2), encoding="utf-8"
     )
     (destination / "config.json").write_text(
-        json.dumps({
-            "source": str(source_dir),
-            "seed": args.seed,
-            "conditions": [
-                "original", "metadata_removed", "all_text_removed",
-                "random_metadata", "random_all_text",
-            ],
-            "random_recipient_pool": "all_test_images",
-            "random_assignment": "independent uniform shuffles, without replacement per condition",
-            "random_crop_geometry": "same retained-height fraction as donor",
-            "random_box_geometry": "relative donor rectangles, rigidly relocated",
-            "random_boxes_avoid_recipient_ocr": "prefer, fallback to overlap after 100 attempts",
-            "random_crops_preserve_recipient_ocr": "prefer, fallback when impossible",
-        }, indent=2), encoding="utf-8"
+        json.dumps(
+            {
+                "source": str(source_dir),
+                "seed": args.seed,
+                "conditions": [
+                    "original",
+                    "metadata_removed",
+                    "all_text_removed",
+                    "random_metadata",
+                    "random_all_text",
+                ],
+                "random_recipient_pool": "all_test_images",
+                "random_assignment": (
+                    "independent uniform shuffles, without replacement per condition"
+                ),
+                "random_crop_geometry": "same retained-height fraction as donor",
+                "random_box_geometry": "relative donor rectangles, rigidly relocated",
+                "random_boxes_avoid_recipient_ocr": (
+                    "prefer, fallback to overlap after 100 attempts"
+                ),
+                "random_crops_preserve_recipient_ocr": "prefer, fallback when impossible",
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
     )
     print(json.dumps(summary, indent=2), flush=True)
+
 
 def main():
     """
@@ -484,17 +498,13 @@ def main():
     # Step 1: Select existing OCR-positive images without resampling.
     if args.only_text_images:
         text_ids = {
-            image_id
-            for image_id, image_detections in detections.items()
-            if image_detections
+            image_id for image_id, image_detections in detections.items() if image_detections
         }
         frame = frame.loc[frame["id"].astype(str).isin(text_ids)].copy()
         print(f"Selected {len(frame)} existing text images", flush=True)
 
     if args.expected_images is not None and len(frame) != args.expected_images:
-        raise ValueError(
-            f"Expected {args.expected_images} images, found {len(frame)}"
-        )
+        raise ValueError(f"Expected {args.expected_images} images, found {len(frame)}")
 
     records = []
     counts = Counter()
@@ -511,7 +521,9 @@ def main():
         image_seed = stable_seed(image_id, args.seed)
         try:
             result = crop_and_mask_variants(
-                image, detections[image_id], image_seed,
+                image,
+                detections[image_id],
+                image_seed,
                 mask_padding=args.mask_padding,
                 crop_margin=args.crop_margin,
                 edge_fraction=args.edge_fraction,
@@ -537,9 +549,7 @@ def main():
             }
             destination.mkdir(parents=True, exist_ok=True)
             error_path = destination / "masking_error.json"
-            error_path.write_text(
-                json.dumps(error_details, indent=2), encoding="utf-8"
-            )
+            error_path.write_text(json.dumps(error_details, indent=2), encoding="utf-8")
             raise ValueError(
                 f"Masking failed for image_id={image_id}, "
                 f"path={image_path}, "
@@ -548,36 +558,8 @@ def main():
             ) from exc
         # Step 3: Save each actual image once and only applicable controls.
         control_metadata = {}
-        if args.all_experiments:
-            try:
-                variants, control_metadata = all_experiment_variants(
-                    image, result, image_id, args.seed
-                )
-            except ValueError as exc:
-                destination.mkdir(parents=True, exist_ok=True)
-                error_path = destination / "masking_error.json"
-                error_path.write_text(
-                    json.dumps({
-                        "image_id": image_id,
-                        "image_path": str(image_path),
-                        "image_width": int(image.shape[1]),
-                        "image_height": int(image.shape[0]),
-                        "original_detections": detections[image_id],
-                        "refined_detections": result["refined_detections"],
-                        "crop_xyxy": result["crop_xyxy"],
-                        "scene_mask_boxes_xyxy": result["mask_xyxy"],
-                        "error": str(exc),
-                    }, indent=2), encoding="utf-8"
-                )
-                raise ValueError(
-                    f"Random control failed for image_id={image_id}. "
-                    f"Diagnostics: {error_path}. Original error: {exc}"
-                ) from exc
-        else:
-            conditions = ("text_removed",) if args.text_only else (
-                "text_removed", "random_masked"
-            )
-            variants = {condition: result[condition] for condition in conditions}
+        conditions = ("text_removed",) if args.text_only else ("text_removed", "random_masked")
+        variants = {condition: result[condition] for condition in conditions}
 
         paths = {}
         for condition, variant in variants.items():
@@ -619,106 +601,111 @@ def main():
             experiment_paths = {
                 "experiment_1_original_path": str(image_path),
                 "experiment_2_metadata_removed_path": (
-                    paths["masked_images_path"]
-                    if category == "metatext_only" else str(image_path)
+                    paths["masked_images_path"] if category == "metatext_only" else str(image_path)
                 ),
                 "experiment_3_all_text_removed_path": paths["masked_images_path"],
                 "experiment_4_random_metadata_path": (
                     paths.get("random_mask_metadata_path")
-                    if category == "metatext_only" else str(image_path)
+                    if category == "metatext_only"
+                    else str(image_path)
                 ),
-                "experiment_5_random_all_text_path": (
-                    paths.get("random_mask_all_text_path")
-                ),
+                "experiment_5_random_all_text_path": (paths.get("random_mask_all_text_path")),
             }
 
-        records.append({
-            "refined_category": category,
-            **control_metadata,
-            **experiment_paths,
-            "id": image_id,
-            "original_path": str(image_path),
-            **paths,
-            "crop_xyxy": result["crop_xyxy"],
-            "top_crop_pixels": result["top_pixels"],
-            "bottom_crop_pixels": result["bottom_pixels"],
-            "scene_mask_boxes_xyxy": result["mask_xyxy"],
-            "text_mask_pixels": result["text_mask_pixels"],
-            "random_mask_pixels": result["random_mask_pixels"],
-            "random_mask_complete": result["random_mask_complete"],
-            "random_mask_boxes_xyxy": result["random_mask_boxes_xyxy"],
-            "random_seed": image_seed,
-            "remaining_metatext_count": result["remaining_metatext_count"],
-            "refined_detections": result["refined_detections"],
-            "label_changes": result["label_changes"],
-        })
+        records.append(
+            {
+                "refined_category": category,
+                **control_metadata,
+                **experiment_paths,
+                "id": image_id,
+                "original_path": str(image_path),
+                **paths,
+                "crop_xyxy": result["crop_xyxy"],
+                "top_crop_pixels": result["top_pixels"],
+                "bottom_crop_pixels": result["bottom_pixels"],
+                "scene_mask_boxes_xyxy": result["mask_xyxy"],
+                "text_mask_pixels": result["text_mask_pixels"],
+                "random_mask_pixels": result["random_mask_pixels"],
+                "random_mask_complete": result["random_mask_complete"],
+                "random_mask_boxes_xyxy": result["random_mask_boxes_xyxy"],
+                "random_seed": image_seed,
+                "remaining_metatext_count": result["remaining_metatext_count"],
+                "refined_detections": result["refined_detections"],
+                "label_changes": result["label_changes"],
+            }
+        )
 
     destination.mkdir(parents=True, exist_ok=True)
-    (destination / "manifest.json").write_text(
-        json.dumps(records, indent=2), encoding="utf-8"
-    )
+    (destination / "manifest.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
     (destination / "config.json").write_text(
-        json.dumps({
-            "source": str(source_dir),
-            "only_text_images": args.only_text_images,
-            "seed": args.seed,
-            "mask_padding": args.mask_padding,
-            "crop_margin": args.crop_margin,
-            "edge_fraction": args.edge_fraction,
-            "refine_labels": not args.no_refine_labels,
-            "refinement_rule": "image_level_nearby_meta_scene_all_meta_else_all_scene",
-            "horizontal_gap_fraction": args.horizontal_gap_fraction,
-            "vertical_gap_fraction": args.vertical_gap_fraction,
-            "conditions": (
-                ["original", "metadata_removed", "all_text_removed",
-                 "random_metadata", "random_all_text"]
-                if args.all_experiments else
-                (["original", "text_removed"] if args.text_only
-                 else ["original", "text_removed", "random_masked"])
-            ),
-            "all_experiments": args.all_experiments,
-            "experiment_paths": {
-                "original": "original_path",
-                "metadata_removed": (
-                    "masked_images_path for metatext_only, "
-                    "otherwise original_path"
+        json.dumps(
+            {
+                "source": str(source_dir),
+                "only_text_images": args.only_text_images,
+                "seed": args.seed,
+                "mask_padding": args.mask_padding,
+                "crop_margin": args.crop_margin,
+                "edge_fraction": args.edge_fraction,
+                "refine_labels": not args.no_refine_labels,
+                "refinement_rule": "image_level_nearby_meta_scene_all_meta_else_all_scene",
+                "horizontal_gap_fraction": args.horizontal_gap_fraction,
+                "vertical_gap_fraction": args.vertical_gap_fraction,
+                "conditions": (
+                    [
+                        "original",
+                        "metadata_removed",
+                        "all_text_removed",
+                        "random_metadata",
+                        "random_all_text",
+                    ]
+                    if args.all_experiments
+                    else (
+                        ["original", "text_removed"]
+                        if args.text_only
+                        else ["original", "text_removed", "random_masked"]
+                    )
                 ),
-                "all_text_removed": "masked_images_path",
-                "random_metadata": (
-                    "random_mask_metadata_path if present, "
-                    "otherwise original_path"
+                "all_experiments": args.all_experiments,
+                "experiment_paths": {
+                    "original": "original_path",
+                    "metadata_removed": (
+                        "masked_images_path for metatext_only, otherwise original_path"
+                    ),
+                    "all_text_removed": "masked_images_path",
+                    "random_metadata": (
+                        "random_mask_metadata_path if present, otherwise original_path"
+                    ),
+                    "random_all_text": (
+                        "random_mask_all_text_path if present, otherwise original_path"
+                    ),
+                }
+                if args.all_experiments
+                else None,
+                "control_note": (
+                    "Random crop and box controls are matched to each "
+                    "image's actual transformation. Only transformed "
+                    "variants are saved; other conditions use original_path. "
+                    "Incomplete random controls have no output path and must "
+                    "be excluded from paired analyses."
+                    if args.all_experiments
+                    else "Random controls were not generated."
+                    if args.text_only
+                    else "Random rectangular masks share the metatext crop; "
+                    "exclude records with random_mask_complete=false from "
+                    "paired random-control evaluations"
                 ),
-                "random_all_text": (
-                    "random_mask_all_text_path if present, "
-                    "otherwise original_path"
-                ),
-            } if args.all_experiments else None,
-            "control_note": (
-                "Random crop and box controls are matched to each "
-                "image's actual transformation. Only transformed "
-                "variants are saved; other conditions use original_path. "
-                "Incomplete random controls have no output path and must "
-                "be excluded from paired analyses."
-                if args.all_experiments else
-                "Random controls were not generated."
-                if args.text_only else
-                "Random rectangular masks share the metatext crop; "
-                "exclude records with random_mask_complete=false from "
-                "paired random-control evaluations"
-            ),
-        }, indent=2), encoding="utf-8"
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
     )
     summary = {
         "total_images": len(records),
         "refined_categories": {
             category: counts[category]
-            for category in (
-                "metatext_only", "scene_text_only", "no_text", "both"
-            )
+            for category in ("metatext_only", "scene_text_only", "no_text", "both")
         },
-        "images_with_metatext_tags": (
-            counts["metatext_only"] + counts["both"]
-        ),
+        "images_with_metatext_tags": (counts["metatext_only"] + counts["both"]),
         "cropped_images": counts["cropped_images"],
         "box_masked_images": counts["box_masked_images"],
         "random_controls_generated": not args.text_only,

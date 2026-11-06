@@ -15,13 +15,8 @@ from PIL import Image
 import g07.constants as C
 from g07.data.encoder import load_geo_encoder
 from g07.data.osv5m import image_transforms
-from g07.masking import crop_and_mask_variants
+from g07.masking import crop_and_mask_variants, load_ocr_detections, load_rgb_image, stable_seed
 from g07.models.baselines import MLP
-
-from g07.masking import load_ocr_detections
-from g07.masking import load_rgb_image
-from g07.masking import stable_seed
-
 
 CONDITIONS = ("original", "cropped", "text_removed", "random_masked")
 
@@ -34,26 +29,25 @@ def metrics(frame):
         summary: Per-group metrics comparing masking conditions.
     """
     output = []
-    for (group, condition), part in frame.groupby(
-        ["group", "condition"], sort=False
-    ):
+    for (group, condition), part in frame.groupby(["group", "condition"], sort=False):
         labeled = part[part["country"].notna() & (part["country"] != "")]
-        output.append({
-            "group": group,
-            "condition": condition,
-            "n_images": len(part),
-            "n_labeled": len(labeled),
-            "accuracy": (
-                float((labeled.prediction == labeled.country).mean())
-                if len(labeled) else None
-            ),
-            "prediction_change_rate": float(part.changed.mean()),
-            "mean_original_class_probability_change": float(
-                part.original_class_prob_change.mean()
-            ),
-            "mean_mask_fraction": float(part.mask_fraction.mean()),
-            "mean_crop_fraction": float(part.crop_fraction.mean()),
-        })
+        output.append(
+            {
+                "group": group,
+                "condition": condition,
+                "n_images": len(part),
+                "n_labeled": len(labeled),
+                "accuracy": (
+                    float((labeled.prediction == labeled.country).mean()) if len(labeled) else None
+                ),
+                "prediction_change_rate": float(part.changed.mean()),
+                "mean_original_class_probability_change": float(
+                    part.original_class_prob_change.mean()
+                ),
+                "mean_mask_fraction": float(part.mask_fraction.mean()),
+                "mean_crop_fraction": float(part.crop_fraction.mean()),
+            }
+        )
     return pd.DataFrame(output)
 
 
@@ -69,18 +63,14 @@ def evaluate_batch(prepared, encoder, classifier, checkpoint, countries, device)
     Output:
         records: Long-form model predictions for the batch.
     """
-    tensors = torch.stack([
-        tensor
-        for item in prepared
-        for tensor in item["tensors"]
-    ]).to(device)
+    tensors = torch.stack([tensor for item in prepared for tensor in item["tensors"]]).to(device)
     with torch.inference_mode():
         embeddings = encoder(tensors)
         if embeddings.shape[1] != checkpoint["input_dim"]:
             raise ValueError("Classifier and GeoCLIP embedding dimensions differ")
         probabilities = torch.softmax(classifier(embeddings), dim=1)
-        probabilities = probabilities.cpu().numpy().reshape(
-            len(prepared), len(CONDITIONS), len(countries)
+        probabilities = (
+            probabilities.cpu().numpy().reshape(len(prepared), len(CONDITIONS), len(countries))
         )
 
     records = []
@@ -88,25 +78,26 @@ def evaluate_batch(prepared, encoder, classifier, checkpoint, countries, device)
         baseline_class = int(scores[0].argmax())
         for index, condition in enumerate(CONDITIONS):
             predicted = int(scores[index].argmax())
-            records.append({
-                "id": item["id"],
-                "country": item["country"],
-                "group": item["group"],
-                "condition": condition,
-                "prediction": countries[predicted],
-                "confidence": float(scores[index, predicted]),
-                "changed": predicted != baseline_class,
-                "original_class_prob_change": float(
-                    scores[index, baseline_class] - scores[0, baseline_class]
-                ),
-                "mask_fraction": (
-                    item["mask_fraction"]
-                    if condition in ("text_removed", "random_masked") else 0.0
-                ),
-                "crop_fraction": (
-                    item["crop_fraction"] if condition != "original" else 0.0
-                ),
-            })
+            records.append(
+                {
+                    "id": item["id"],
+                    "country": item["country"],
+                    "group": item["group"],
+                    "condition": condition,
+                    "prediction": countries[predicted],
+                    "confidence": float(scores[index, predicted]),
+                    "changed": predicted != baseline_class,
+                    "original_class_prob_change": float(
+                        scores[index, baseline_class] - scores[0, baseline_class]
+                    ),
+                    "mask_fraction": (
+                        item["mask_fraction"]
+                        if condition in ("text_removed", "random_masked")
+                        else 0.0
+                    ),
+                    "crop_fraction": (item["crop_fraction"] if condition != "original" else 0.0),
+                }
+            )
     return records
 
 
@@ -125,12 +116,14 @@ def main():
     )
     parser.add_argument("--split", default="test")
     parser.add_argument(
-        "--checkpoint", type=Path,
+        "--checkpoint",
+        type=Path,
         default=Path("output/baselines/country_mlp.pt"),
     )
     parser.add_argument("--output-dir", type=Path, default=Path("output/masking_pilot"))
     parser.add_argument(
-        "--device", choices=("cpu", "cuda"),
+        "--device",
+        choices=("cpu", "cuda"),
         default="cuda" if torch.cuda.is_available() else "cpu",
     )
     parser.add_argument("--seed", type=int, default=42)
@@ -173,8 +166,11 @@ def main():
         path = C.OSV5M / str(row.image_path)
         image = load_rgb_image(path)
         variants = crop_and_mask_variants(
-            image, annotations[image_id], seed=stable_seed(image_id, args.seed),
-            mask_padding=args.mask_padding, crop_margin=args.crop_margin,
+            image,
+            annotations[image_id],
+            seed=stable_seed(image_id, args.seed),
+            mask_padding=args.mask_padding,
+            crop_margin=args.crop_margin,
             edge_fraction=args.edge_fraction,
             refine_labels=not args.no_refine_labels,
             horizontal_gap_fraction=args.horizontal_gap_fraction,
@@ -187,26 +183,28 @@ def main():
         crop_fraction = (variants["top_pixels"] + variants["bottom_pixels"]) / height
         cropped_pixels = variants["cropped"].shape[0] * variants["cropped"].shape[1]
         mask_fraction = variants["text_mask_pixels"] / cropped_pixels
-        batch.append({
-            "id": image_id,
-            "country": str(row.country) if pd.notna(row.country) else "",
-            "group": "with_text" if annotations[image_id] else "without_text",
-            "mask_fraction": mask_fraction,
-            "crop_fraction": crop_fraction,
-            "tensors": [
-                image_transforms(Image.fromarray(variants[condition]))
-                for condition in CONDITIONS
-            ],
-        })
+        batch.append(
+            {
+                "id": image_id,
+                "country": str(row.country) if pd.notna(row.country) else "",
+                "group": "with_text" if annotations[image_id] else "without_text",
+                "mask_fraction": mask_fraction,
+                "crop_fraction": crop_fraction,
+                "tensors": [
+                    image_transforms(Image.fromarray(variants[condition]))
+                    for condition in CONDITIONS
+                ],
+            }
+        )
         if len(batch) >= args.batch_size:
-            records.extend(evaluate_batch(
-                batch, encoder, classifier, checkpoint, countries, args.device
-            ))
+            records.extend(
+                evaluate_batch(batch, encoder, classifier, checkpoint, countries, args.device)
+            )
             batch.clear()
     if batch:
-        records.extend(evaluate_batch(
-            batch, encoder, classifier, checkpoint, countries, args.device
-        ))
+        records.extend(
+            evaluate_batch(batch, encoder, classifier, checkpoint, countries, args.device)
+        )
     if not records:
         raise ValueError("No images were evaluated")
 
@@ -235,9 +233,7 @@ def main():
         "n_evaluated": len(records) // len(CONDITIONS),
         "n_excluded_incomplete_random_controls": incomplete_controls,
     }
-    (args.output_dir / "config.json").write_text(
-        json.dumps(config, indent=2), encoding="utf-8"
-    )
+    (args.output_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
     for axis, metric, heading in zip(
@@ -248,10 +244,7 @@ def main():
     ):
         for group in ("with_text", "without_text"):
             part = summary[summary.group == group].set_index("condition")
-            values = [
-                part.loc[c, metric] if c in part.index else float("nan")
-                for c in CONDITIONS
-            ]
+            values = [part.loc[c, metric] if c in part.index else float("nan") for c in CONDITIONS]
             axis.plot(CONDITIONS, values, marker="o", label=group)
         axis.set_title(heading)
         axis.set_ylabel("Rate")

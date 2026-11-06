@@ -6,11 +6,9 @@ import numpy as np
 import pandas as pd
 import torch
 from PIL import Image
+from scripts.embed_masked_images import embed_bank, load_condition_embeddings, load_rows
 
 import g07.constants as C
-from scripts.embed_masked_images import embed_bank
-from scripts.embed_masked_images import load_condition_embeddings
-from scripts.embed_masked_images import load_rows
 
 
 class FakeEncoder(torch.nn.Module):
@@ -49,9 +47,16 @@ def test_test_conditions_reuse_actual_metadata_embeddings(tmp_path, monkeypatch)
     source.mkdir()
     mask_dir = tmp_path / "masked"
     mask_dir.mkdir()
-    rows = pd.DataFrame({"id": ["meta", "scene", "empty"], "image_path": [
-        "meta.jpg", "scene.jpg", "empty.jpg",
-    ]})
+    rows = pd.DataFrame(
+        {
+            "id": ["meta", "scene", "empty"],
+            "image_path": [
+                "meta.jpg",
+                "scene.jpg",
+                "empty.jpg",
+            ],
+        }
+    )
     monkeypatch.setattr(pd, "read_parquet", lambda _: rows.copy())
 
     records = []
@@ -68,20 +73,22 @@ def test_test_conditions_reuse_actual_metadata_embeddings(tmp_path, monkeypatch)
         if image_id == "empty":
             make_image(random_meta, 80)
             make_image(random_all, 90)
-        records.append({
-            "id": image_id,
-            "experiment_1_original_path": str(original),
-            "experiment_2_metadata_removed_path": str(
-                masked if image_id == "meta" else original
-            ),
-            "experiment_3_all_text_removed_path": str(masked),
-            "experiment_4_random_metadata_path": str(
-                random_meta if image_id == "empty" else original
-            ),
-            "experiment_5_random_all_text_path": str(
-                random_all if image_id == "empty" else original
-            ),
-        })
+        records.append(
+            {
+                "id": image_id,
+                "experiment_1_original_path": str(original),
+                "experiment_2_metadata_removed_path": str(
+                    masked if image_id == "meta" else original
+                ),
+                "experiment_3_all_text_removed_path": str(masked),
+                "experiment_4_random_metadata_path": str(
+                    random_meta if image_id == "empty" else original
+                ),
+                "experiment_5_random_all_text_path": str(
+                    random_all if image_id == "empty" else original
+                ),
+            }
+        )
     (mask_dir / "manifest.json").write_text(json.dumps(records), encoding="utf-8")
     assignments, banks = load_rows("test", source, mask_dir)
     assert len(assignments) == 3
@@ -109,9 +116,17 @@ def test_training_masked_images_only_for_text_rows(tmp_path, monkeypatch):
     mask_dir.mkdir()
     rows = pd.DataFrame({"id": ["1", "2"], "image_path": ["1.jpg", "2.jpg"]})
     monkeypatch.setattr(pd, "read_parquet", lambda _: rows.copy())
-    (mask_dir / "manifest.json").write_text(json.dumps([{
-        "id": "1", "text_removed_path": str(mask_dir / "text_removed" / "1.jpg"),
-    }]), encoding="utf-8")
+    (mask_dir / "manifest.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "1",
+                    "text_removed_path": str(mask_dir / "text_removed" / "1.jpg"),
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
     assignments, banks = load_rows("train", source, mask_dir)
     assert assignments["all_text_removed"].tolist() == ["masked_images", "original"]
     assert len(banks["original"]) == 2
@@ -140,10 +155,12 @@ def test_embed_bank_resumes_and_loads_conditions(tmp_path, monkeypatch):
     embed_bank(encoder, "original", image_paths, destination, 2, 2, 0)
     assert [path.stat().st_mtime_ns for path in chunks] == timestamps
 
-    assignments = pd.DataFrame({
-        "id": ["b", "a", "c"],
-        "experiment_1_original": ["original"] * 3,
-    })
+    assignments = pd.DataFrame(
+        {
+            "id": ["b", "a", "c"],
+            "experiment_1_original": ["original"] * 3,
+        }
+    )
     monkeypatch.setattr(pd, "read_parquet", lambda _: assignments)
     ids, embeddings = load_condition_embeddings(destination, "experiment_1_original")
     assert ids == ["b", "a", "c"]
