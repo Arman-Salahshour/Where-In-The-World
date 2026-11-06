@@ -7,6 +7,9 @@
 
 grad and smoothgrad maps are magnitudes (>= 0). ig and shapley maps are signed:
 positive supports the class, negative argues against it.
+
+The model is a GeoClassifier (target = class, score = logit) or a GeoLocator (target = location
+as a unit vector, score = log p of the flow); both have score(x, targets) and predict(x).
 Step-by-step versions: notebooks/04_explain.ipynb and 06_attribution.ipynb.
 """
 
@@ -37,14 +40,14 @@ def saliency(model, images, targets=None, method="grad"):
     """
     device = next(model.parameters()).device
     images = images.to(device).clone().requires_grad_(True)
-    logits = model(images)
 
     if targets is None:
-        targets = logits.argmax(dim=1)
+        with torch.no_grad():
+            targets = model.predict(images)
     targets = torch.as_tensor(targets, device=device)
 
-    # each logit depends only on its own image, so one backward pass gives every gradient
-    scores = logits[torch.arange(len(images)), targets].sum()
+    # each score depends only on its own image, so one backward pass gives every gradient
+    scores = model.score(images, targets).sum()
     (grads,) = torch.autograd.grad(scores, images)
 
     if method == "grad":
@@ -74,7 +77,7 @@ def smoothgrad(model, images, targets=None, n=16, sigma=0.15, seed=C.SEED):
     # fix the explained class on the clean images; every noisy copy explains this class
     if targets is None:
         with torch.no_grad():
-            targets = model(images).argmax(dim=1)
+            targets = model.predict(images)
 
     # seeded noise on the model's device: same seed -> same maps
     g = torch.Generator(device=device).manual_seed(seed)
@@ -101,11 +104,10 @@ def integrated_gradients(model, images, targets=None, steps=256):
     """
     device = next(model.parameters()).device
     images = images.to(device)
-    b = len(images)
 
     if targets is None:
         with torch.no_grad():
-            targets = model(images).argmax(dim=1)
+            targets = model.predict(images)
     targets = torch.as_tensor(targets, device=device)
 
     # same blurred image as the insertion baseline
@@ -114,14 +116,12 @@ def integrated_gradients(model, images, targets=None, steps=256):
     # midpoints of `steps` equal intervals in [0, 1]
     alphas = (torch.arange(steps, device=device) + 0.5) / steps
     mean_grad = torch.zeros_like(images)
-    rows = torch.arange(b, device=device)
 
     for alpha in alphas:
         # interpolate between baselines and original image
         interpolated = baselines + alpha * (images - baselines)
         interpolated.requires_grad_(True)
-        logits = model(interpolated)
-        scores = logits[rows, targets].sum()
+        scores = model.score(interpolated, targets).sum()
         (grads,) = torch.autograd.grad(scores, interpolated)
         mean_grad += grads / steps
 
@@ -154,7 +154,7 @@ def shapley(model, images, targets=None, n_perm=32, grid=8, seed=C.SEED, chunk=1
 
     if targets is None:
         with torch.no_grad():
-            targets = model(images).argmax(dim=1)
+            targets = model.predict(images)
     targets = torch.as_tensor(targets).cpu()
 
     _, baselines = baseline_images(images)
@@ -172,12 +172,13 @@ def shapley(model, images, targets=None, n_perm=32, grid=8, seed=C.SEED, chunk=1
         masks = present.view(-1, 1, grid, grid)
         masks = masks.repeat_interleave(h // grid, dim=-2).repeat_interleave(w // grid, dim=-1)
 
-        logits = []
-        with torch.inference_mode():
+        scores = []
+        # no_grad, not inference_mode: the flow's divergence needs forward-mode autodiff
+        with torch.no_grad():
             for m in masks.split(chunk):
                 x = torch.where(m.to(device), images[i], baselines[i])
-                logits.append(model(x)[:, int(targets[i])].float().cpu())
-        v = torch.cat(logits).view(n_perm, n + 1)
+                scores.append(model.score(x, targets[i]).float().cpu())
+        v = torch.cat(scores).view(n_perm, n + 1)
 
         # the player added at step k gains v[k + 1] - v[k]; average over the orderings
         gains = v[:, 1:] - v[:, :-1]
