@@ -26,9 +26,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from g07.constants import N_EVAL
 from g07.data.embeddings import load_embedding_set
-from g07.evaluation import evaluate_predictions
 from g07.interfaces import EmbeddingSet, save_predictions, write_results
 from g07.location.knn import KnnPredictor
+from g07.location.metrics import evaluate_predictions
 from g07.location.runlog import log_run
 from g07.location.vmf_head import VmfPredictor, fit_from_embeddings
 from g07.models.baseline_training import COORD_SCALE, train_model, val_sets

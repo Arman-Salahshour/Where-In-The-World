@@ -1,4 +1,12 @@
-"""Reusable, model-independent evaluation for J1 predictions."""
+"""Metrics for location predictions, the same for every model.
+
+    geoscore                 GeoGuessr score of a distance in km
+    country_accuracy         share of images with the right country
+    negative_log_likelihood  minus the log density at the true location
+    evaluate_predictions     all of them for one model and split, as result rows
+
+Distances come from sphere.haversine_km and densities from vmf.vmf_mixture_logpdf.
+"""
 
 from collections.abc import Sequence
 
@@ -7,27 +15,19 @@ import numpy as np
 from g07.interfaces import EmbeddingSet, Prediction, ResultRow, VmfMixture
 from g07.location import sphere, vmf
 
+GEOSCORE_MAX = 5000.0  # points for a perfect guess
+GEOSCORE_DECAY_KM = 1492.7  # the score falls by a factor e every 1492.7 km
 
-def haversine_km(true_coords: np.ndarray, predicted_coords: np.ndarray) -> np.ndarray:
-    """
-    Input:
-        true_coords: array of reference coordinates (latitude, longitude) in degrees
-        predicted_coords: array of predicted coordinates in degrees
-    Output:
-        distances: great-circle distances in kilometers, one per coordinate pair
-    """
-    actual = np.asarray(true_coords, dtype=float)
-    predicted = np.asarray(predicted_coords, dtype=float)
-    if actual.shape != predicted.shape or actual.ndim != 2 or actual.shape[1] != 2:
-        raise ValueError("coordinates must have matching shapes (N, 2)")
-    if not np.isfinite(actual).all() or not np.isfinite(predicted).all():
-        raise ValueError("coordinates must be finite")
-    if np.any(np.abs(actual[:, 0]) > 90) or np.any(np.abs(predicted[:, 0]) > 90):
-        raise ValueError("latitudes must be within [-90, 90]")
-    if np.any(np.abs(actual[:, 1]) > 180) or np.any(np.abs(predicted[:, 1]) > 180):
-        raise ValueError("longitudes must be within [-180, 180]")
 
-    return sphere.haversine_km(actual, predicted)
+def geoscore(distance_km: np.ndarray | float) -> np.ndarray | float:
+    """GeoGuessr score of a guess that is distance_km away: 5000 * exp(-distance / 1492.7).
+
+    A perfect guess scores 5000, a guess 1500 km away about 1840 and one on the other side of
+    the Earth about 0. The formula is fitted to the game (Haas et al., 2024) and also used by
+    Astruc et al. (2024) and Dufour et al. (2025). Unlike the mean distance, a single far off
+    guess costs at most 5000 points.
+    """
+    return GEOSCORE_MAX * np.exp(-np.asarray(distance_km, dtype=float) / GEOSCORE_DECAY_KM)
 
 
 def country_accuracy(true_countries: Sequence[str], predictions: Sequence[str]) -> float:
@@ -46,7 +46,7 @@ def country_accuracy(true_countries: Sequence[str], predictions: Sequence[str]) 
 def negative_log_likelihood(true_coords: np.ndarray, mixtures: Sequence[VmfMixture]) -> np.ndarray:
     """
     Input:
-        true_coords: reference coordinates (latitude, lonitude) in degrees, shape (N, 2)
+        true_coords: reference coordinates (latitude, longitude) in degrees, shape (N, 2)
         mixtures: one predicted density per reference location
 
     Output:
@@ -97,7 +97,7 @@ def evaluate_predictions(
     if valid_points:
         true_coords = np.array([[lat, lon] for lat, lon, _ in valid_points])
         pred_coords = np.array([point for _, _, point in valid_points])
-        distances = haversine_km(true_coords, pred_coords)
+        distances = sphere.haversine_km(true_coords, pred_coords)
         rows.extend(
             [
                 ResultRow(
@@ -105,6 +105,13 @@ def evaluate_predictions(
                 ),
                 ResultRow(
                     model, split, "haversine_km_median", float(np.median(distances)), len(distances)
+                ),
+                ResultRow(
+                    model,
+                    split,
+                    "geoscore_mean",
+                    float(np.mean(geoscore(distances))),
+                    len(distances),
                 ),
             ]
         )
