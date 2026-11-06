@@ -3,6 +3,9 @@
 Deletion removes the most important patches first (black), insertion adds them first to a
 blurred image. A faithful map makes p(target) drop fast (low deletion AUC) and rise fast
 (high insertion AUC), compared with a random patch ordering.
+
+p(target) is model.measure: the class probability (GeoClassifier) or the log density of the
+target location (GeoLocator). Curves relative to the full image use model.relative.
 """
 
 from __future__ import annotations
@@ -10,7 +13,6 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import torch
-from torch import nn
 from torchvision.transforms.v2 import functional as TF
 from tqdm import tqdm
 
@@ -64,13 +66,14 @@ def step_mask(rank, step=8, patch=14, size=224):
 
 
 def target_probs(model, images, target, chunk=32):
-    """Softmax probability of class `target` for every image in (N, 3, H, W), in chunks."""
+    """model.measure of `target` for every image in (N, 3, H, W), in chunks: the class
+    probability, or the log density of the target location for the flow."""
     device = next(model.parameters()).device
     probs = []
-    with torch.inference_mode():
+    # no_grad, not inference_mode: the flow's divergence needs forward-mode autodiff
+    with torch.no_grad():
         for batch in images.split(chunk):
-            logits = model(batch.to(device))
-            probs.append(nn.functional.softmax(logits, dim=1)[:, int(target)])
+            probs.append(model.measure(batch.to(device), target).float())
     return torch.cat(probs).cpu().numpy()
 
 
@@ -147,6 +150,26 @@ def load_maps(path, ids):
         return f["maps"]
 
 
+def save_targets(path, ids, first, second, correct):
+    """Explained target per image (first), the target of the sanity check (second) and whether
+    the prediction is correct. Targets are classes (country head) or unit vectors (flow)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(
+        path,
+        ids=np.asarray(ids, dtype=str),
+        first=np.asarray(first),
+        second=np.asarray(second),
+        correct=np.asarray(correct, dtype=bool),
+    )
+
+
+def load_targets(path):
+    """ids, first and second target as tensors, correct; see save_targets."""
+    with np.load(path) as f:
+        first, second = torch.as_tensor(f["first"]), torch.as_tensor(f["second"])
+        return f["ids"].tolist(), first, second, f["correct"]
+
+
 def evaluate_maps(model, images, maps, targets, step=8, n_random=3):
     """
     Input:
@@ -155,7 +178,8 @@ def evaluate_maps(model, images, maps, targets, step=8, n_random=3):
         targets: (N,) explained class per image
     Output:
         table: one row per image and method ("random" included) with index, method, p_full,
-            auc_del, auc_ins, del_norm, ins_norm (AUC / p_full, so 1 = the full-image level)
+            auc_del, auc_ins, del_norm, ins_norm: AUCs of the curves relative to the full image
+            (classifier: p / p_full, 1 = the full-image level; flow: log p - log p_full, 0)
         curves: {method: {"deletion": (N, S), "insertion": (N, S)}}, normalised like the AUCs
         fractions: (S,) x-axis of the curves
     """
@@ -164,14 +188,17 @@ def evaluate_maps(model, images, maps, targets, step=8, n_random=3):
     curves = {m: {"deletion": [], "insertion": []} for m in methods}
 
     for i in tqdm(range(len(images)), desc="deletion/insertion"):
-        target = int(targets[i])
+        target = targets[i]
         results = {m: deletion_insertion(model, images[i], maps[m][i], target, step) for m in maps}
         results["random"] = random_baseline(model, images[i], target, n_seeds=n_random, step=step)
 
         # the first deletion step is the untouched image
         p_full = float(results["random"]["deletion_probs"][0])
+        fractions = results["random"]["fractions"]
         for m in methods:
             r = results[m]
+            deletion = model.relative(r["deletion_probs"], p_full)
+            insertion = model.relative(r["insertion_probs"], p_full)
             rows.append(
                 {
                     "index": i,
@@ -179,12 +206,12 @@ def evaluate_maps(model, images, maps, targets, step=8, n_random=3):
                     "p_full": p_full,
                     "auc_del": r["auc_del"],
                     "auc_ins": r["auc_ins"],
-                    "del_norm": r["auc_del"] / p_full,
-                    "ins_norm": r["auc_ins"] / p_full,
+                    "del_norm": float(_trapezoid(deletion, fractions)),
+                    "ins_norm": float(_trapezoid(insertion, fractions)),
                 }
             )
-            curves[m]["deletion"].append(r["deletion_probs"] / p_full)
-            curves[m]["insertion"].append(r["insertion_probs"] / p_full)
+            curves[m]["deletion"].append(deletion)
+            curves[m]["insertion"].append(insertion)
 
     curves = {m: {k: np.stack(v) for k, v in c.items()} for m, c in curves.items()}
     return pd.DataFrame(rows), curves, results["random"]["fractions"]
