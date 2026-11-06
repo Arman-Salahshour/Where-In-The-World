@@ -319,7 +319,7 @@ def load_boxes(path: PathLike) -> list[ImageBoxes]:
 @dataclass
 class ResultRow:
     """One number. Metric names are free text, the agreed ones are haversine_km_mean,
-    haversine_km_median, country_acc, nll and ece.
+    haversine_km_median, country_acc, nll, geoscore_mean and ece.
     Splits are "val", "test" or a variant of it such as
     "test_text_masked" or "test_random_masked".
     """

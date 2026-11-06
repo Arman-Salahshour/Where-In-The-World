@@ -16,7 +16,7 @@ from collections.abc import Sequence
 import numpy as np
 
 import g07.interfaces as I
-import g07.sphere as sphere
+from g07.location import sphere
 
 
 class KnnPredictor:

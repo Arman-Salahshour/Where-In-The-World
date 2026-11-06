@@ -14,10 +14,10 @@ import numpy as np
 import torch
 
 from g07.data.embeddings import load_embedding_set
-from g07.evaluation import evaluate_predictions
 from g07.interfaces import EmbeddingSet, ResultRow, write_results
 from g07.location import runlog
 from g07.location.flow_matching import FlowPredictor, fit_flow, flow_log_density
+from g07.location.metrics import evaluate_predictions
 
 
 def score(

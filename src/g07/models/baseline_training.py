@@ -12,8 +12,8 @@ import torch
 from torch import nn
 
 from g07.interfaces import EmbeddingSet
+from g07.location.sphere import haversine_km
 from g07.models.baselines import MLP
-from g07.sphere import haversine_km
 
 COORD_SCALE = np.array([90.0, 180.0])
 

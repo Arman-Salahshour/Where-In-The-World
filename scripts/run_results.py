@@ -16,17 +16,17 @@ os.environ["MPLBACKEND"] = "Agg"
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from g07.maps import plot_prediction_map  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 
 import g07.constants as C  # noqa: E402
 import g07.interfaces as I  # noqa: E402
 from g07.data.embeddings import load_embedding_set  # noqa: E402
 from g07.data.osv5m import load_splits, read_image  # noqa: E402
-from g07.evaluation import evaluate_predictions  # noqa: E402
 from g07.location.knn import KnnPredictor  # noqa: E402
-from g07.maps import plot_prediction_map  # noqa: E402
+from g07.location.metrics import evaluate_predictions  # noqa: E402
+from g07.location.sphere import haversine_km  # noqa: E402
 from g07.plotting import set_theme  # noqa: E402
-from g07.sphere import haversine_km  # noqa: E402
 
 
 def main():

@@ -5,20 +5,22 @@ import numpy as np
 from g07.interfaces import Box, ImageBoxes, clip_box
 
 
-def detect_text(image, reader, image_id, min_confidence=0.3):
+def detect_text(image, reader, image_id, min_confidence=0.2, return_detections=False):
     """
     Input:
-        image: RGB image as a NumPy array with shape (height, width, 3)
+        image: RGB NumPy array with shape (height, width, 3)
         reader: initialized EasyOCR reader
-        image_id: identifier from the A1 dataset
+        image_id: unique image identifier
         min_confidence: minimum OCR confidence to retain
+        return_detections: return recognized text records alongside ImageBoxes
     Output:
-        image_boxes: J1 ImageBoxes containing accepted text detections
+        return_value: ImageBoxes, or (ImageBoxes, OCR records) when requested
     """
     height, width = image.shape[:2]
     boxes = []
+    detections = []
 
-    for polygon, _, confidence in reader.readtext(image, detail=1):
+    for polygon, text, confidence in reader.readtext(image, detail=1):
         confidence = float(confidence)
         if not np.isfinite(confidence) or not min_confidence <= confidence <= 1.0:
             continue
@@ -37,9 +39,21 @@ def detect_text(image, reader, image_id, min_confidence=0.3):
         if x0 >= x1 or y0 >= y1:
             continue
 
-        boxes.append(Box(xyxy=(x0, y0, x1, y1), label="text", score=confidence, source="easyocr"))
+        boxes.append(
+            Box(xyxy=(x0, y0, x1, y1), label="text", score=confidence, source="easyocr")
+        )
+        detections.append({
+            "text": str(text),
+            "confidence": confidence,
+            "xyxy": [x0, y0, x1, y1],
+        })
 
-    return ImageBoxes(image_id=str(image_id), width=width, height=height, boxes=boxes)
+    image_boxes = ImageBoxes(
+        image_id=str(image_id), width=width, height=height, boxes=boxes
+    )
+    if return_detections:
+        return image_boxes, detections
+    return image_boxes
 
 
 def detection_fraction(items):
@@ -52,3 +66,41 @@ def detection_fraction(items):
     if not items:
         return 0.0
     return sum(bool(item.boxes) for item in items) / len(items)
+
+
+# Step 1: Classify text touching the top or bottom margins as metatext.
+DEFAULT_VERTICAL_MARGIN = 0.10
+
+
+def classify_ocr(
+    detections,
+    image_height,
+    vertical_margin=DEFAULT_VERTICAL_MARGIN,
+):
+    """
+    Input:
+        detections: OCR records with bounding boxes
+        image_height: Height of the image in pixels
+        vertical_margin: Fraction of image height for top/bottom zones
+    Output:
+        return_value: Image category and metatext flags
+    """
+    if not detections:
+        return "no_text", []
+
+    overlay_flags = []
+
+    for detection in detections:
+        _, y0, _, y1 = detection["xyxy"]
+
+        is_metatext = (
+            y0 <= vertical_margin * image_height
+            or y1 >= (1 - vertical_margin) * image_height
+        )
+
+        overlay_flags.append(bool(is_metatext))
+
+    if all(overlay_flags):
+        return "metatext", overlay_flags
+
+    return "text", overlay_flags
