@@ -26,6 +26,29 @@ class GeoClassifier(nn.Module):
         logits = self.header(emb)
         return logits
 
+    # the interface the attribution and evaluation functions use (GeoLocator has the same)
+    def score(self, x, targets):
+        """What attribution explains: the logit of the target class, one class per image or
+        one class for all."""
+        logits = self(x)
+        targets = torch.as_tensor(targets, device=logits.device)
+        if targets.dim() == 0:
+            return logits[:, targets]
+        return logits[torch.arange(len(logits), device=logits.device), targets]
+
+    def measure(self, x, target):
+        """What the deletion/insertion curves measure: the probability of the target class."""
+        return nn.functional.softmax(self(x), dim=1)[:, int(target)]
+
+    @staticmethod
+    def relative(values, full):
+        """A curve relative to the full image: 1 = the full-image level."""
+        return values / full
+
+    def predict(self, x):
+        """Default target: the predicted class."""
+        return self(x).argmax(dim=1)
+
 
 def get_country_predictor_head(path=HEAD_PATH):
     """
