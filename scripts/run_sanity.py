@@ -1,9 +1,10 @@
 """A6: sanity checks on the A5 maps.
 
 python scripts/run_sanity.py                  # mean-map check on all images, class check on 200
+python scripts/run_sanity.py --model flow     # flow: second target = a distant second location
 
 Needs output/explain/faithfulness/ from scripts/run_faithfulness.py. GPU needed (class check).
-Writes output/explain/sanity/:
+Writes output/explain/sanity/ (flow: output/explain_flow/sanity/):
     sanity.csv              one row per image and method: mean_map_rho, class_rho
                             (class_rho only for the images of the class check)
     summary.csv             mean with 95% bootstrap CI and median per method
@@ -28,16 +29,20 @@ from g07.data.osv5m import load_splits  # noqa: E402
 from g07.explain import (  # noqa: E402
     A5_METHODS,
     EXPLAIN_IDS_PATH,
-    FAITHFULNESS_DIR,
+    FLOW_DIR,
+    FLOW_IDS_PATH,
     HEAD_PATH,
     METHODS,
+    ODE_STEPS,
     attribute_loader,
     bootstrap_ci,
     class_sensitivity,
-    load_classifier,
+    explain_dir,
     load_explain_ids,
+    load_explained_model,
     load_maps,
     load_subset_images,
+    load_targets,
     mean_map_similarity,
     save_maps,
 )
@@ -49,30 +54,35 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("--model", choices=("country", "flow"), default="country")
     parser.add_argument("--methods", nargs="+", default=list(A5_METHODS), choices=METHODS)
     parser.add_argument("--n-images", type=int, default=200, help="images in the class check")
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--ig-steps", type=int, default=256)
     parser.add_argument("--n-perm", type=int, default=32, help="Shapley orderings per image")
-    parser.add_argument("--ids", type=Path, default=EXPLAIN_IDS_PATH)
+    parser.add_argument("--ids", type=Path, default=None, help="default: the model's subset")
     parser.add_argument("--head", type=Path, default=HEAD_PATH)
-    parser.add_argument("--faith-dir", type=Path, default=FAITHFULNESS_DIR)
-    parser.add_argument("--out-dir", type=Path, default=C.OUTPUT_DIR / "explain" / "sanity")
+    parser.add_argument("--flow-dir", type=Path, default=FLOW_DIR)
+    parser.add_argument("--ode-steps", type=int, default=ODE_STEPS, help="flow: steps of log p")
+    parser.add_argument("--faith-dir", type=Path, default=None)
+    parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=C.SEED)
     args = parser.parse_args()
 
     seed_everything(args.seed)
     set_theme()
-    out = args.out_dir
+    flow = args.model == "flow"
+    faith_dir = args.faith_dir or explain_dir(args.model) / "faithfulness"
+    out = args.out_dir or explain_dir(args.model) / "sanity"
     out.mkdir(parents=True, exist_ok=True)
 
-    # the images and classes of the A5 run, in the same order
-    with np.load(args.faith_dir / "classes.npz") as f:
-        ids, classes = f["ids"].tolist(), f["classes"]
-    sub = load_explain_ids(args.ids).set_index("id").loc[ids].reset_index()
+    # the images and targets of the A5 run, in the same order
+    ids, _, second_targets, _ = load_targets(faith_dir / "targets.npz")
+    ids_path = args.ids or (FLOW_IDS_PATH if flow else EXPLAIN_IDS_PATH)
+    sub = load_explain_ids(ids_path).set_index("id").loc[ids].reset_index()
 
-    maps = {m: load_maps(args.faith_dir / f"maps_{m}.npz", ids) for m in args.methods}
+    maps = {m: load_maps(faith_dir / f"maps_{m}.npz", ids) for m in args.methods}
     missing = [m for m, v in maps.items() if v is None]
     if missing:
         print(f"no A5 maps for {missing}, skipped")
@@ -88,12 +98,13 @@ def main():
     table = pd.DataFrame(rows)
 
     # 2. class sensitivity on a seeded part of the images: maps for the second class
+    # (flow: a distant second location)
     rng = np.random.default_rng(args.seed)
     pos = np.sort(rng.choice(len(ids), size=min(args.n_images, len(ids)), replace=False))
     part_ids = [ids[p] for p in pos]
-    model = load_classifier(args.head)
+    model = load_explained_model(args.model, args.head, args.flow_dir, args.ode_steps)
     images = load_subset_images(sub.iloc[pos], load_splits(), args.batch_size, args.num_workers)
-    second = torch.as_tensor(classes[pos, 1])
+    second = second_targets[torch.as_tensor(pos)]
 
     options = {"ig": {"steps": args.ig_steps}, "shapley": {"n_perm": args.n_perm}}
     class_rows = []
