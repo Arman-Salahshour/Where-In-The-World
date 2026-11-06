@@ -48,7 +48,7 @@ def median_distance_km(distances: np.ndarray) -> float:
 def geoscore(distance_km: np.ndarray | float) -> np.ndarray | float:
     """GeoGuessr score of a guess that is distance_km away: 5000 * exp(-distance / 1492.7).
 
-    A perfect guess scores 5000, a guess 1500 km away about 1840 and one on the other side of
+    A perfect guess scores 5000, a guess 1500 km away about 1830 and one on the other side of
     the Earth about 0. The formula is fitted to the game (Haas et al., 2024) and also used by
     Astruc et al. (2024) and Dufour et al. (2025). Unlike the mean distance, a single far off
     guess costs at most 5000 points.
