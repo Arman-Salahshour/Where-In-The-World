@@ -160,6 +160,15 @@ python scripts/run_cues.py
 Results go to `output/explain/{faithfulness,sanity,cues}/`. Notebooks 07-09 read them,
 notebook 10 is the A8 annotation (100 images) and the agreement with the maps.
 
+### The flow model (A)
+
+The same pipeline explains the flow (`src/g07/explain/flow.py`): the target is the predicted
+location and the score is log p(location | image), the flow's density computed with a
+differentiable ODE. A prediction counts as correct within 750 km. Add `--model flow` to every
+script above; results go to `output/explain_flow/`. The model is the flow trained on all train
+images (`notebooks/location/flow_matching_full.ipynb`, saved in `g07_shared/flow_matching_full/`).
+Every notebook 04-10 has a "Flow model (A)" part at the end.
+
 ### Using it from Python
 
 ```python
