@@ -57,7 +57,9 @@ def plot_signed(image, patch_map, ax, title=None):
         ax.set_title(title, fontsize=8)
 
 
-def plot_mean_curves(curves, fractions, ax_del, ax_ins):
+def plot_mean_curves(
+    curves, fractions, ax_del, ax_ins, ylabel="p(target) / p(target | full image)"
+):
     """Mean normalised deletion and insertion curves per method (evaluate_maps output)."""
     for i, (method, c) in enumerate(curves.items()):
         color = OTHER if method == "random" else SERIES[i % len(SERIES)]
@@ -66,5 +68,5 @@ def plot_mean_curves(curves, fractions, ax_del, ax_ins):
     ax_del.set(title="Deletion (lower = better)", xlabel="fraction of patches removed")
     ax_ins.set(title="Insertion (higher = better)", xlabel="fraction of patches inserted")
     for ax in (ax_del, ax_ins):
-        ax.set(ylabel="p(target) / p(target | full image)", xlim=(0, 1))
+        ax.set(ylabel=ylabel, xlim=(0, 1))
         ax.legend()
