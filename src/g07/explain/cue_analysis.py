@@ -2,7 +2,7 @@
 
 cue_shares      share of the positive attribution inside each cue region, per area
 cue_deletion    p(target) drop when a cue region is removed, vs random regions of the
-                same shape and area
+                same shape and area (for the flow: drop of log p of the target location)
 agreement       A8: pointing game and share for the human cue of an image
 """
 
