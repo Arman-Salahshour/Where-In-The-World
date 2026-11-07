@@ -34,16 +34,14 @@ NAME = "coordinate_regressor"
 class RegressorConfig:
     """The settings of one training run. The defaults are the tuned ones."""
 
-    width: int = 512  # units per hidden layer
-    depth: int = 2  # hidden layers, 0 is a linear regression
+    width: int = 2048 
+    depth: int = 4 
     dropout: float = 0.1
-    lr: float = 1e-3  # peak learning rate of the one cycle schedule
+    lr: float = 3e-3  
     weight_decay: float = 1e-2
     batch_size: int = 512
-    epochs: int = 40
-    loss_power: float = 1.0  # 1 follows the distance (median), 2 the squared distance (mean)
-    seed: int = 0
-
+    epochs: int = 20
+    loss_power: float = 1.0  
 
 class CoordinateRegressor(nn.Module):
     """Embedding (N, D) to points (N, 3) on the unit sphere."""
