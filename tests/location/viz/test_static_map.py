@@ -13,6 +13,7 @@ from g07.location.viz.static_map import (
     density_grid,
     plot_contours,
     plot_density,
+    plot_hills,
     plot_markers,
     plot_paths,
     plot_points,
@@ -109,3 +110,16 @@ def test_world_grid_and_contours_keep_the_world_view():
     plot_contours(ax, lats, lons, cells[..., 0], levels=[0.0, 45.0])
     assert ax.get_xlim() == (-180, 180)
     plt.close(fig)
+
+
+def test_hills_are_lifted_north_by_their_height():
+    lats, lons, density = density_grid(cloud(), kappa_km=300.0)
+
+    def top_of_highest_layer(lift):
+        fig, ax = plt.subplots()
+        plot_hills(ax, lats, lons, density, lift=lift)
+        top = max(path.vertices[:, 1].max() for path in drawn(ax)[-2].get_paths())
+        plt.close(fig)
+        return top
+
+    assert top_of_highest_layer(16) - top_of_highest_layer(0) > 10
