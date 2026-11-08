@@ -66,13 +66,14 @@ clean:
 # Location prediction (Jannik): models on the stored GeoCLIP embeddings, run log, report
 # ---------------------------------------------------------------------------------------------
 # One script and one target per model, so each model is tuned on its own. The targets are file
-# targets: they retrain only when the splits change, make -B <target> forces it. Every run
-# appends its numbers to output/location/runs.csv, the report reads only that file.
+# targets: they retrain only when the splits change, make -B <target> forces it. Every model writes
+# into its own folder output/location/<model>/ (model, learning curve, results, errors). The runs
+# for the full data and the data study are made on Fox, see scripts/location/model/*.sbatch.
 
-.PHONY: location regressor classifier baselines location-report
+.PHONY: location regressor classifier knn baselines location-report
 
 # All location models.
-location: regressor classifier baselines
+location: regressor classifier knn baselines
 
 # The coordinate regressor. Settings: REGRESSOR_ARGS, for example "--width 1024 --depth 3".
 REGRESSOR      := output/location/coordinate_regressor/model.pt
@@ -82,22 +83,29 @@ $(REGRESSOR): $(SPLITS_FILE) | $(STAMP)
 	$(PYTHON) scripts/location/model/train_regressor.py $(REGRESSOR_ARGS)
 
 
-# The country classifier
-CLASSIFIER := output/location/country_classifier/model.pt
-
+# The country classifier. Settings: CLASSIFIER_ARGS, for example "--balance 0".
+CLASSIFIER      := output/location/country_classifier/model.pt
+CLASSIFIER_ARGS ?= --n-train $(N_TRAIN)
 classifier: $(CLASSIFIER)
-
 $(CLASSIFIER): $(SPLITS_FILE) | $(STAMP)
-	python scripts/location/model/train_country_classifier.py --n-train $(N_TRAIN)
+	$(PYTHON) scripts/location/model/train_country_classifier.py $(CLASSIFIER_ARGS)
 
-# Country classifier, kNN and vMF head, still in one script. They get their own targets when each
-# model is split out. BASELINE_ARGS: mini-batches + early stopping (E2 in notebooks/04_explain.ipynb).
+# The kNN model has nothing to train and no model file, so its target is the results file.
+KNN      := output/location/knn/results.json
+KNN_ARGS ?= --n-train $(N_TRAIN)
+knn: $(KNN)
+$(KNN): $(SPLITS_FILE) | $(STAMP)
+	$(PYTHON) scripts/location/model/train_knn.py $(KNN_ARGS)
+
+# The old country head (read by run and explain) and the vMF head, still in one script. They get
+# their own targets when each model is split out.
+# BASELINE_ARGS: mini-batches + early stopping (E2 in notebooks/04_explain.ipynb).
 BASELINE_ARGS ?= --n-train $(N_TRAIN) --batch-size 256 --epochs 100 --early-stopping --patience 10
 baselines: $(HEAD)
 $(HEAD): $(SPLITS_FILE) | $(STAMP)
 	$(PYTHON) scripts/location/run_baselines.py $(BASELINE_ARGS)
 
-# tables and plots of the location models from output/location/runs.csv
+# tables and plots of the models that still write to the shared log output/location/runs.csv
 location-report: | $(STAMP)
 	$(PYTHON) scripts/location/location_report.py
 

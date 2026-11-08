@@ -1,4 +1,4 @@
-"""Train the country classifier, the kNN and the J6 vMF head on stored embeddings.
+"""Train the country classifier and the J6 vMF head on stored embeddings.
 
     embeddings  ->  fit_country, fit_vmf     one model each, the kNN needs no training
                 ->  scoring.score_splits: predict val and test, scored by the shared metrics
@@ -19,7 +19,6 @@ import torch
 from g07.constants import N_EVAL
 from g07.data.embeddings import load_embedding_set
 from g07.interfaces import EmbeddingSet, write_results
-from g07.location.knn import KnnPredictor
 from g07.location.model.scoring import score_splits
 from g07.location.runlog import log_run
 from g07.location.vmf_head import VmfPredictor, fit_from_embeddings
@@ -212,7 +211,6 @@ def main() -> None:
 
     predictors = [
         CountryPredictor(country_model, countries) if country_model is not None else None,
-        KnnPredictor(train),
         VmfPredictor(vmf_head) if vmf_head is not None else None,
     ]
     rows = []
