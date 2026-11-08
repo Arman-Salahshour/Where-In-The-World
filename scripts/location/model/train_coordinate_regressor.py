@@ -6,7 +6,8 @@ Writes into output/location/coordinate_regressor/: model.pt, history.csv (one li
 the predictions and per-image errors of val and test, results.json and run_info.json.
 The runs of the data study (submit_data_study.sh) use --output-dir for their own folder.
 
-Every setting of coordinate_regressor.RegressorConfig is a command line option with the tuned default.
+Every setting of coordinate_regressor.
+RegressorConfig is a command line option with the tuned default.
 """
 
 import argparse
@@ -48,7 +49,9 @@ def main() -> None:
     data = load_embedding_set(args.n_train, n_val=args.n_eval, n_test=args.n_eval)
 
     start = time.perf_counter()
-    model, history = coordinate_regressor.fit(data.select("train"), data.select("val"), config, args.device)
+    model, history = coordinate_regressor.fit(
+        data.select("train"), data.select("val"), config, args.device
+    )
     seconds = time.perf_counter() - start
 
     out = args.output_dir

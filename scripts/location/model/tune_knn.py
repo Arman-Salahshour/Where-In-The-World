@@ -3,8 +3,9 @@
 Start from the default KnnConfig. For each setting in SEARCH, in order, score one predictor per
 candidate value, keep the value that is best on val for the metric in METRIC, and go on to the next
 setting with that value fixed. The point rule and the neighbours decide the distance, so they are
-chosen by the val median distance. The width of the blobs only changes the density, so it is chosen
-by the val NLL. Every run is also scored on test, but test never decides anything.
+chosen by the val median distance. The width of the blobs and the uniform part only change the
+density, so they are chosen by the val NLL. Every run is also scored on test, but test never decides
+anything.
 
 Writes tuning.csv (one line per run) and best_config.json into --output-dir, by default
 output/location/knn/tuning/.
@@ -27,13 +28,15 @@ SEARCH = {
     "point": ["medoid", "mean"],
     "k": [1, 5, 10, 20, 50, 100],
     "temperature": [0.01, 0.02, 0.05, 0.1, 1.0],
-    "bandwidth_km": [50.0, 100.0, 200.0, 300.0, 500.0, 1000.0],
+    "bandwidth_km": [100.0, 200.0, 300.0, 500.0, 1000.0],
+    "uniform_weight": [0.0, 0.01, 0.05, 0.1, 0.2, 0.3],
 }
 METRIC = {  # lower is better for both
     "point": "haversine_km_median",
     "k": "haversine_km_median",
     "temperature": "haversine_km_median",
     "bandwidth_km": "nll",
+    "uniform_weight": "nll",
 }
 
 

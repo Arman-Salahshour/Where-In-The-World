@@ -3,7 +3,7 @@
     KnnModel      the stored train images and the search for the nearest ones
     KnnConfig     the settings that are tuned
     KnnPredictor  turns the neighbours into the shared Prediction: a point, the country
-                  probabilities and a density (one vMF blob on every neighbour)
+                  probabilities and a density (one vMF blob on every neighbour and a uniform part)
 
 There is nothing to train. The model is the train split, so it is not saved but built again from
 the stored embeddings. The search runs in blocks of queries on the GPU if there is one, so it also
@@ -24,6 +24,7 @@ from g07.interfaces import EmbeddingSet, Prediction, VmfMixture
 from g07.location import sphere, vmf
 
 NAME = "knn"
+UNIFORM_KAPPA = 1e-9  # below 1e-8 the vMF functions treat a blob as uniform on the sphere
 POINT_RULES = ("medoid", "mean")
 
 
@@ -35,10 +36,13 @@ class KnnConfig:
     temperature: float = 0.05  # weight of a neighbour is softmax(similarity / temperature)
     bandwidth_km: float = 300.0  # width of the vMF blob on every neighbour (the density)
     point: str = "medoid"  # the best guess: "medoid" (a neighbour) or "mean" (their average)
+    uniform_weight: float = 0.05  # share of the density spread over the whole globe
 
     def __post_init__(self):
         if self.point not in POINT_RULES:
             raise ValueError(f"point must be one of {POINT_RULES}")
+        if not 0 <= self.uniform_weight < 1:
+            raise ValueError("uniform_weight must be in [0, 1)")
 
 
 class KnnModel:
@@ -92,7 +96,7 @@ class KnnPredictor:
         predictions = []
         for image_id, weight, index in zip(image_ids, weights, indices, strict=True):
             places = self.model.latlon[index]
-            mixture = VmfMixture(weight.tolist(), places.tolist(), [kappa] * len(weight))
+            mixture = self._mixture(weight, places, kappa)
             predictions.append(
                 Prediction(
                     image_id=image_id,
@@ -103,6 +107,21 @@ class KnnPredictor:
                 )
             )
         return predictions
+
+    def _mixture(self, weights: np.ndarray, places: np.ndarray, kappa: float) -> VmfMixture:
+        """One blob on every neighbour, plus a uniform part that keeps the density above zero.
+
+        Without the uniform part an image whose neighbours are all far from the truth gets a density
+        of almost zero there, and a single such image can ruin the mean NLL.
+        """
+        floor = self.config.uniform_weight
+        if floor == 0:
+            return VmfMixture(weights.tolist(), places.tolist(), [kappa] * len(weights))
+        return VmfMixture(
+            [*((1 - floor) * weights).tolist(), floor],
+            [*places.tolist(), [0.0, 0.0]],
+            [*([kappa] * len(weights)), UNIFORM_KAPPA],
+        )
 
     @staticmethod
     def _country_probs(weights: np.ndarray, countries: np.ndarray) -> dict[str, float] | None:

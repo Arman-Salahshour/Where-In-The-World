@@ -4,7 +4,12 @@ import torch
 from g07.interfaces import EmbeddingSet
 from g07.location import sphere
 from g07.location.model import coordinate_regressor
-from g07.location.model.coordinate_regressor import RegressorConfig, RegressorPredictor, chord_loss, fit
+from g07.location.model.coordinate_regressor import (
+    RegressorConfig,
+    RegressorPredictor,
+    chord_loss,
+    fit,
+)
 
 
 def world(n, seed):

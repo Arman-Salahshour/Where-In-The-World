@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from g07.interfaces import EmbeddingSet
-from g07.location import sphere
+from g07.location import sphere, vmf
 from g07.location.metrics import evaluate_predictions
 from g07.location.model import knn
 from g07.location.model.knn import KnnConfig, KnnModel, KnnPredictor
@@ -61,6 +61,25 @@ def test_the_density_and_the_country_probabilities_add_up():
     assert abs(sum(prediction.country_probs.values()) - 1) < 1e-6
 
 
-def test_an_unknown_point_rule_is_rejected():
+def test_the_uniform_part_keeps_the_density_finite_far_from_all_neighbours():
+    train = with_countries(world(500, 0), ("S", "N"))
+    for floor in (0.0, 0.1):
+        config = KnnConfig(k=3, bandwidth_km=50, uniform_weight=floor)
+        mixture = (
+            KnnPredictor(KnnModel(train, "cpu"), config)
+            .predict(train.embeddings[:1], train.ids[:1])[0]
+            .mixture
+        )
+        assert abs(sum(mixture.weights) - 1) < 1e-6
+        far = -vmf.vmf_mixture_logpdf(
+            np.array([[89.0, 0.0], [-89.0, 0.0]]), mixture.weights, mixture.mus, mixture.kappas
+        )
+        # with the uniform part the loss is at most log(4 pi / floor)
+        assert (far < np.log(4 * np.pi / floor) + 1e-6).all() if floor else far.max() > 20
+
+
+def test_an_unknown_point_rule_or_uniform_weight_is_rejected():
     with pytest.raises(ValueError):
         KnnConfig(point="median")
+    with pytest.raises(ValueError):
+        KnnConfig(uniform_weight=1.0)
