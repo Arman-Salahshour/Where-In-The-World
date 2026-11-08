@@ -23,7 +23,7 @@ from g07.location.model import regressor
 from g07.location.model.regressor import RegressorConfig
 
 #
-#SEARCH = {
+# SEARCH = {
 #    "depth": [0, 1, 2, 3, 4],
 #    "width": [256, 512, 1024, 2048],
 #    "loss_power": [1.0, 1.5, 2.0],
@@ -32,7 +32,7 @@ from g07.location.model.regressor import RegressorConfig
 #    "weight_decay": [1e-3, 1e-2, 1e-1],
 #    "batch_size": [256, 512, 1024, 2048],
 #    "epochs": [20, 40, 80],
-#}
+# }
 #
 
 SEARCH = {
@@ -41,6 +41,7 @@ SEARCH = {
     "lr": [3e-3, 1e-2],
     "epochs": [80, 160],
 }
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])

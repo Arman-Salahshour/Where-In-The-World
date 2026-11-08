@@ -32,15 +32,15 @@ NAME = "country_classifier"
 class ClassifierConfig:
     """The settings of one training run. The defaults are the tuned ones."""
 
-    width: int = 512 
-    depth: int = 1 
+    width: int = 512
+    depth: int = 1
     dropout: float = 0.2
-    lr: float = 1e-3 
+    lr: float = 1e-3
     weight_decay: float = 1e-2
     batch_size: int = 512
     epochs: int = 40
     label_smoothing: float = 0.05
-    balance: float = 0.5 # 0 no class weights, 1 weight every country by 1 / frequency
+    balance: float = 0.5  # 0 no class weights, 1 weight every country by 1 / frequency
     seed: int = 0
 
 

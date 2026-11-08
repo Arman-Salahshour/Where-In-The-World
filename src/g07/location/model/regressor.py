@@ -34,15 +34,17 @@ NAME = "coordinate_regressor"
 class RegressorConfig:
     """The settings of one training run. The defaults are the tuned ones."""
 
-    width: int = 2048 
-    depth: int = 4 
+    width: int = 2048
+    depth: int = 4
     dropout: float = 0.1
-    lr: float = 3e-3  
+    lr: float = 3e-3
     weight_decay: float = 1e-2
     batch_size: int = 512
     epochs: int = 20
-    loss_power: float = 1.0 
+    loss_power: float = 1.0  # 1 follows the distance (median), 2 the squared distance (mean)
     seed: int = 0
+
+
 class CoordinateRegressor(nn.Module):
     """Embedding (N, D) to points (N, 3) on the unit sphere."""
 
@@ -132,7 +134,7 @@ def fit(
     for epoch in range(config.epochs):
         model.train()
         order = torch.randperm(len(x), generator=shuffle).to(device)
-        total = 0.0
+        total = torch.zeros((), device=device)  # summed on the device, no sync per batch
         for start in range(0, len(x), config.batch_size):
             batch = order[start : start + config.batch_size]
             loss = chord_loss(model(x[batch]), y[batch], config.loss_power)
@@ -140,9 +142,9 @@ def fit(
             loss.backward()
             optimizer.step()
             schedule.step()
-            total += loss.item() * len(batch)
+            total += loss.detach() * len(batch)
         scores = {f"val_{k}": v for k, v in _score(model, val_inputs, val_latlon, device).items()}
-        history.append({"epoch": epoch + 1, "train_loss": total / len(x), **scores})
+        history.append({"epoch": epoch + 1, "train_loss": (total / len(x)).item(), **scores})
         if scores["val_median_km"] < best_median:
             best_median = scores["val_median_km"]
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
