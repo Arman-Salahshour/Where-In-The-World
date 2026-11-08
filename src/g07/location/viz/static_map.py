@@ -38,17 +38,22 @@ def plot_points(
     *,
     color: str = style.POINTS,
     label: str | None = None,
-    size: float = 4,
+    size: float | np.ndarray = 4,
     alpha: float = 0.6,
     max_points: int = 50_000,
     seed: int = 0,
 ) -> Axes:
-    """Dots at (lat, lon) in degrees. Draws at most max_points, a seeded random subset."""
+    """Dots at (lat, lon) in degrees. Draws at most max_points, a seeded random subset.
+
+    size is one dot area for all points, or an array with one area per point.
+    """
     style.world_axes(ax)
     lat, lon = np.asarray(lat), np.asarray(lon)
     if len(lat) > max_points:
         keep = np.random.default_rng(seed).choice(len(lat), max_points, replace=False)
         lat, lon = lat[keep], lon[keep]
+        if np.ndim(size) > 0:
+            size = np.asarray(size)[keep]
     ax.scatter(
         lon,
         lat,
