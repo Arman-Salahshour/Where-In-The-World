@@ -218,6 +218,24 @@ def load_splits():
     return pd.read_parquet(C.SHARD_SPLITS_PATH)
 
 
+def image_by_id(image_id, split="test"):
+    """
+    Input:
+        image_id: Image ID as in the metadata.
+        split: Dataset split to search.
+    Output:
+        image: RGB PIL image from the first local ZIP shard that contains the ID.
+    """
+    for path in sorted((C.OSV5M / "images" / split).glob("*.zip")):
+        zip_file, members = list_shard(split, path.stem)
+        with zip_file:
+            if str(image_id) in members:
+                image_bytes = zip_file.read(members[str(image_id)])
+                return Image.open(io.BytesIO(image_bytes)).convert("RGB")
+
+    raise FileNotFoundError(f"image {image_id} is not in the local {split} ZIP files")
+
+
 # Step 4: Define image preprocessing
 
 # Geometry only: 224x224 RGB in [0, 1].
