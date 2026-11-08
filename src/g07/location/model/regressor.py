@@ -41,8 +41,8 @@ class RegressorConfig:
     weight_decay: float = 1e-2
     batch_size: int = 512
     epochs: int = 20
-    loss_power: float = 1.0  
-
+    loss_power: float = 1.0 
+    seed: int = 0
 class CoordinateRegressor(nn.Module):
     """Embedding (N, D) to points (N, 3) on the unit sphere."""
 
