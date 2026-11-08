@@ -3,8 +3,8 @@ import torch
 
 from g07.interfaces import EmbeddingSet
 from g07.location import sphere
-from g07.location.model import regressor
-from g07.location.model.regressor import RegressorConfig, RegressorPredictor, chord_loss, fit
+from g07.location.model import coordinate_regressor
+from g07.location.model.coordinate_regressor import RegressorConfig, RegressorPredictor, chord_loss, fit
 
 
 def world(n, seed):
@@ -47,7 +47,7 @@ def test_fit_learns_the_map_and_the_predictor_gives_points():
 def test_a_saved_model_predicts_the_same(tmp_path):
     val = world(50, 1)
     model, _ = fit(world(200, 0), val, RegressorConfig(width=16, epochs=1), device="cpu")
-    regressor.save(model, tmp_path / "regressor.pt")
-    saved = RegressorPredictor(regressor.load(tmp_path / "regressor.pt"))
+    coordinate_regressor.save(model, tmp_path / "coordinate_regressor.pt")
+    saved = RegressorPredictor(coordinate_regressor.load(tmp_path / "coordinate_regressor.pt"))
     original = RegressorPredictor(model)
     assert saved.predict(val.embeddings, val.ids) == original.predict(val.embeddings, val.ids)

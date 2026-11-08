@@ -19,8 +19,8 @@ import pandas as pd
 
 import g07.constants as C
 from g07.data.embeddings import load_embedding_set
-from g07.location.model import regressor
-from g07.location.model.regressor import RegressorConfig
+from g07.location.model import coordinate_regressor
+from g07.location.model.coordinate_regressor import RegressorConfig
 
 #
 # SEARCH = {
@@ -45,7 +45,7 @@ SEARCH = {
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    default_dir = C.OUTPUT_DIR / "location" / regressor.NAME / "tuning"
+    default_dir = C.OUTPUT_DIR / "location" / coordinate_regressor.NAME / "tuning"
     parser.add_argument("--output-dir", type=Path, default=default_dir)
     parser.add_argument("--n-train", type=int, default=500_000, help="number of train images")
     parser.add_argument("--n-eval", type=int, default=C.N_EVAL, help="val and test images scored")
@@ -74,10 +74,10 @@ def main() -> None:
         for value in values:
             config = replace(best, **{setting: value})
             start = time.perf_counter()
-            model, history = regressor.fit(train, val, config, args.device)
+            model, history = coordinate_regressor.fit(train, val, config, args.device)
             seconds = time.perf_counter() - start
             val_scores = min(history, key=lambda row: row["val_median_km"])
-            test_scores = regressor.score(model, test)
+            test_scores = coordinate_regressor.score(model, test)
             row = {
                 "setting": setting,
                 "value": str(value),

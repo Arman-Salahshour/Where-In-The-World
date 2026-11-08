@@ -1,12 +1,12 @@
 """Train the coordinate regressor on stored embeddings and score it on val and test.
 
-    embeddings  ->  regressor.fit  ->  predictions on val and test
+    embeddings  ->  coordinate_regressor.fit  ->  predictions on val and test
 
 Writes into output/location/coordinate_regressor/: model.pt, history.csv (one line per epoch),
 the predictions and per-image errors of val and test, results.json and run_info.json.
 The runs of the data study (submit_data_study.sh) use --output-dir for their own folder.
 
-Every setting of regressor.RegressorConfig is a command line option with the tuned default.
+Every setting of coordinate_regressor.RegressorConfig is a command line option with the tuned default.
 """
 
 import argparse
@@ -21,14 +21,14 @@ import g07.constants as C
 from g07.data.embeddings import load_embedding_set
 from g07.interfaces import write_results
 from g07.location.countries import CountryMap
-from g07.location.model import regressor
-from g07.location.model.regressor import RegressorConfig, RegressorPredictor
+from g07.location.model import coordinate_regressor
+from g07.location.model.coordinate_regressor import RegressorConfig, RegressorPredictor
 from g07.location.model.scoring import score_splits
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    default_dir = C.OUTPUT_DIR / "location" / regressor.NAME
+    default_dir = C.OUTPUT_DIR / "location" / coordinate_regressor.NAME
     parser.add_argument("--output-dir", type=Path, default=default_dir)
     parser.add_argument(
         "--n-train", type=int, default=C.TRAIN_SIZES[-1], help="number of train images"
@@ -48,12 +48,12 @@ def main() -> None:
     data = load_embedding_set(args.n_train, n_val=args.n_eval, n_test=args.n_eval)
 
     start = time.perf_counter()
-    model, history = regressor.fit(data.select("train"), data.select("val"), config, args.device)
+    model, history = coordinate_regressor.fit(data.select("train"), data.select("val"), config, args.device)
     seconds = time.perf_counter() - start
 
     out = args.output_dir
     out.mkdir(parents=True, exist_ok=True)
-    regressor.save(model, out / "model.pt")
+    coordinate_regressor.save(model, out / "model.pt")
     pd.DataFrame(history).to_csv(out / "history.csv", index=False)
     rows = score_splits(
         RegressorPredictor(model), data, out, countries=CountryMap(data.select("train"))

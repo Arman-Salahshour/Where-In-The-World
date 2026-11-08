@@ -4,7 +4,7 @@
                 ->  scoring.score_splits: predict val and test, scored by the shared metrics
                 ->  write_outputs:  results.csv, results.json
 
-The coordinate regressor has its own script, train_regressor.py.
+The coordinate regressor has its own script, train_coordinate_regressor.py.
 Data: the first --n-train train images, and the first --n-eval val and test images (fixed).
 """
 

@@ -70,17 +70,17 @@ clean:
 # into its own folder output/location/<model>/ (model, learning curve, results, errors). The runs
 # for the full data and the data study are made on Fox, see scripts/location/model/*.sbatch.
 
-.PHONY: location regressor classifier knn baselines location-report
+.PHONY: location coordinate_regressor classifier knn baselines location-report
 
 # All location models.
-location: regressor classifier knn baselines
+location: coordinate_regressor classifier knn baselines
 
-# The coordinate regressor. Settings: REGRESSOR_ARGS, for example "--width 1024 --depth 3".
+# The coordinate coordinate_regressor. Settings: REGRESSOR_ARGS, for example "--width 1024 --depth 3".
 REGRESSOR      := output/location/coordinate_regressor/model.pt
 REGRESSOR_ARGS ?= --n-train $(N_TRAIN)
-regressor: $(REGRESSOR)
+coordinate_regressor: $(REGRESSOR)
 $(REGRESSOR): $(SPLITS_FILE) | $(STAMP)
-	$(PYTHON) scripts/location/model/train_regressor.py $(REGRESSOR_ARGS)
+	$(PYTHON) scripts/location/model/train_coordinate_regressor.py $(REGRESSOR_ARGS)
 
 
 # The country classifier. Settings: CLASSIFIER_ARGS, for example "--balance 0".

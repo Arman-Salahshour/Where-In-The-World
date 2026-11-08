@@ -40,7 +40,7 @@ class RegressorConfig:
     lr: float = 3e-3
     weight_decay: float = 1e-2
     batch_size: int = 512
-    epochs: int = 20
+    epochs: int = 80
     loss_power: float = 1.0  # 1 follows the distance (median), 2 the squared distance (mean)
     seed: int = 0
 
