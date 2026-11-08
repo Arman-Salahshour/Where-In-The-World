@@ -20,4 +20,4 @@ module load Python/3.11.5-GCCcore-13.2.0
 export OUTPUT_DIR="${OUTPUT_DIR:-/fp/projects01/ec674/jannikr/large/output}"
 
 .venv/bin/python scripts/location/model/train_regressor.py \
-    --n-train "${N_TRAIN:-4000000}" --tag fox "$@"
+    --n-train "${N_TRAIN:-4000000}" "$@"
