@@ -32,9 +32,9 @@ POINT_RULES = ("medoid", "mean")
 class KnnConfig:
     """The settings of the predictor. The defaults are the tuned ones."""
 
-    k: int = 20  # neighbours that vote
-    temperature: float = 0.05  # weight of a neighbour is softmax(similarity / temperature)
-    bandwidth_km: float = 300.0  # width of the vMF blob on every neighbour (the density)
+    k: int = 10  # neighbours that vote
+    temperature: float = 0.02  # weight of a neighbour is softmax(similarity / temperature)
+    bandwidth_km: float = 100.0  # width of the vMF blob on every neighbour (the density)
     point: str = "medoid"  # the best guess: "medoid" (a neighbour) or "mean" (their average)
     uniform_weight: float = 0.05  # share of the density spread over the whole globe
 
@@ -112,7 +112,8 @@ class KnnPredictor:
         """One blob on every neighbour, plus a uniform part that keeps the density above zero.
 
         Without the uniform part an image whose neighbours are all far from the truth gets a density
-        of almost zero there, and a single such image can ruin the mean NLL.
+        of almost zero there, and a single such image can ruin the mean NLL. A concentration below
+        1e-8 is treated as the uniform distribution on the sphere (VmfMixture needs kappa > 0).
         """
         floor = self.config.uniform_weight
         if floor == 0:

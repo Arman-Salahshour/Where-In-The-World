@@ -28,7 +28,7 @@ SEARCH = {
     "point": ["medoid", "mean"],
     "k": [1, 5, 10, 20, 50, 100],
     "temperature": [0.01, 0.02, 0.05, 0.1, 1.0],
-    "bandwidth_km": [100.0, 200.0, 300.0, 500.0, 1000.0],
+    "bandwidth_km": [25.0, 50.0, 100.0, 200.0, 300.0, 500.0, 1000.0],
     "uniform_weight": [0.0, 0.01, 0.05, 0.1, 0.2, 0.3],
 }
 METRIC = {  # lower is better for both
