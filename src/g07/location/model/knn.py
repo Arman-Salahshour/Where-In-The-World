@@ -34,9 +34,9 @@ class KnnConfig:
 
     k: int = 10  # neighbours that vote
     temperature: float = 0.02  # weight of a neighbour is softmax(similarity / temperature)
-    bandwidth_km: float = 100.0  # width of the vMF blob on every neighbour (the density)
+    bandwidth_km: float = 25.0  # width of the vMF blob on every neighbour (the density)
     point: str = "medoid"  # the best guess: "medoid" (a neighbour) or "mean" (their average)
-    uniform_weight: float = 0.05  # share of the density spread over the whole globe
+    uniform_weight: float = 0.2  # share of the density spread over the whole globe
 
     def __post_init__(self):
         if self.point not in POINT_RULES:
