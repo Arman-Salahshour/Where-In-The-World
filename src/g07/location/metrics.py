@@ -5,6 +5,7 @@
     geoscore                 GeoGuessr score of a distance in km
     country_accuracy         share of images with the right country
     negative_log_likelihood  minus the log density at the true location
+    localizability           negative entropy of the predicted density, how peaked it is
     evaluate_predictions     all of them for one model and split, as result rows
 
 Distances come from sphere.haversine_km and densities from vmf.vmf_mixture_logpdf.
@@ -87,6 +88,31 @@ def negative_log_likelihood(true_coords: np.ndarray, mixtures: Sequence[VmfMixtu
             for t, m in zip(true_coords, mixtures, strict=True)
         ]
     )
+
+
+def localizability(
+    mixtures: Sequence[VmfMixture], n_samples: int = 1000, seed: int = 0
+) -> np.ndarray:
+    """
+    Localizability of Dufour et al. (2025, Eq. 19): the integral of p log p, the negative
+    entropy of the predicted density, estimated by Monte Carlo with samples from the density.
+
+    Input:
+        mixtures: one predicted density per image
+        n_samples: samples per image (the paper uses 10,000)
+        seed: seed of the sampler
+
+    Output:
+        values: one value per image in nats per steradian, shape (N,).
+                A uniform density gives -log(4 pi), about -2.53. Higher means more peaked.
+                It needs no true location, so it says how sure the model is, not if it is right.
+    """
+    rng = np.random.default_rng(seed)
+    values = []
+    for m in mixtures:
+        samples = vmf.sample_vmf_mixture(m.weights, m.mus, m.kappas, n_samples, rng)
+        values.append(float(np.mean(vmf.vmf_mixture_logpdf(samples, m.weights, m.mus, m.kappas))))
+    return np.array(values)
 
 
 def evaluate_predictions(
@@ -188,4 +214,8 @@ def _density_rows(dataset, reference, predictions, model, split) -> list[ResultR
         return []
     true = np.array([[lat, lon] for lat, lon, _ in with_density])
     nll = negative_log_likelihood(true, [m for _, _, m in with_density])
-    return [ResultRow(model, split, "nll", float(np.mean(nll)), len(nll))]
+    loc = localizability([m for _, _, m in with_density])
+    return [
+        ResultRow(model, split, "nll", float(np.mean(nll)), len(nll)),
+        ResultRow(model, split, "localizability", float(np.mean(loc)), len(loc)),
+    ]

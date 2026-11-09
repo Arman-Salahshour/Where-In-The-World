@@ -62,6 +62,8 @@ def test_a_saved_model_predicts_the_same(tmp_path):
     saved = VmfPredictor(vmf_head.load(tmp_path / "head.pt"), n_samples=1)
     original = VmfPredictor(model, n_samples=1)
     for a, b in zip(
-        saved.predict(val.embeddings, val.ids), original.predict(val.embeddings, val.ids), strict=True
+        saved.predict(val.embeddings, val.ids),
+        original.predict(val.embeddings, val.ids),
+        strict=True,
     ):
         assert a.point == b.point and np.allclose(a.mixture.weights, b.mixture.weights)
