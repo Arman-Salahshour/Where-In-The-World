@@ -70,12 +70,12 @@ clean:
 # into its own folder output/location/<model>/ (model, learning curve, results, errors). The runs
 # for the full data and the data study are made on Fox, see scripts/location/model/*.sbatch.
 
-.PHONY: location coordinate_regressor classifier knn baselines location-report
+.PHONY: location coordinate_regressor classifier knn vmf_head baselines location-report
 
 # All location models.
-location: coordinate_regressor classifier knn baselines
+location: coordinate_regressor classifier knn vmf_head
 
-# The coordinate coordinate_regressor. Settings: REGRESSOR_ARGS, for example "--width 1024 --depth 3".
+# The coordinate regressor. Settings: REGRESSOR_ARGS, for example "--width 1024 --depth 3".
 REGRESSOR      := output/location/coordinate_regressor/model.pt
 REGRESSOR_ARGS ?= --n-train $(N_TRAIN)
 coordinate_regressor: $(REGRESSOR)
@@ -97,8 +97,15 @@ knn: $(KNN)
 $(KNN): $(SPLITS_FILE) | $(STAMP)
 	$(PYTHON) scripts/location/model/train_knn.py $(KNN_ARGS)
 
-# The old country head (read by run and explain) and the vMF head, still in one script. They get
-# their own targets when each model is split out.
+# The vMF head. Settings: VMF_HEAD_ARGS, for example "--k 3 --width 1024".
+VMF_HEAD      := output/location/vmf_head/model.pt
+VMF_HEAD_ARGS ?= --n-train $(N_TRAIN)
+vmf_head: $(VMF_HEAD)
+$(VMF_HEAD): $(SPLITS_FILE) | $(STAMP)
+	$(PYTHON) scripts/location/model/train_vmf_head.py $(VMF_HEAD_ARGS)
+
+# The old country head (read by run and explain), still made by run_baselines.py. It gets
+# its own target when it is retired.
 # BASELINE_ARGS: mini-batches + early stopping (E2 in notebooks/04_explain.ipynb).
 BASELINE_ARGS ?= --n-train $(N_TRAIN) --batch-size 256 --epochs 100 --early-stopping --patience 10
 baselines: $(HEAD)
