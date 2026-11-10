@@ -124,12 +124,6 @@ def best_centres(log_w: torch.Tensor, mu: torch.Tensor, kappa: torch.Tensor) -> 
     return mu[torch.arange(len(mu)), best]
 
 
-def _points(data: EmbeddingSet) -> tuple[np.ndarray, np.ndarray]:
-    """Embeddings and (lat, lon) of the rows that have a location."""
-    keep = np.flatnonzero(np.isfinite(data.lat) & np.isfinite(data.lon))
-    return data.embeddings[keep], np.column_stack([data.lat[keep], data.lon[keep]])
-
-
 @torch.no_grad()
 def _score(model: VmfHead, embeddings, latlon, device) -> dict[str, float]:
     """NLL and the distance of the best guess on images with known locations."""
@@ -143,7 +137,7 @@ def _score(model: VmfHead, embeddings, latlon, device) -> dict[str, float]:
 
 def score(model: VmfHead, data: EmbeddingSet, device: str = "cpu") -> dict[str, float]:
     """NLL, median and mean distance of the best guess and its GeoScore on a split."""
-    inputs, latlon = _points(data)
+    inputs, latlon = data.located()
     return _score(model.to(device), inputs, latlon, device)
 
 
@@ -160,8 +154,8 @@ def fit(
     config = config or VmfConfig()
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(config.seed)
-    inputs, latlon = _points(train)
-    val_inputs, val_latlon = _points(val)
+    inputs, latlon = train.located()
+    val_inputs, val_latlon = val.located()
     if len(inputs) == 0 or len(val_inputs) == 0:
         raise ValueError("train and val need rows with a location")
     x = torch.as_tensor(inputs, dtype=torch.float32, device=device)

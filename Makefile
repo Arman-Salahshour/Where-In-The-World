@@ -70,10 +70,10 @@ clean:
 # into its own folder output/location/<model>/ (model, learning curve, results, errors). The runs
 # for the full data and the data study are made on Fox, see scripts/location/model/*.sbatch.
 
-.PHONY: location coordinate_regressor classifier knn vmf_head baselines location-report
+.PHONY: location coordinate_regressor classifier knn vmf_head flow_matching baselines location-report
 
 # All location models.
-location: coordinate_regressor classifier knn vmf_head
+location: coordinate_regressor classifier knn vmf_head flow_matching
 
 # The coordinate regressor. Settings: REGRESSOR_ARGS, for example "--width 1024 --depth 3".
 REGRESSOR      := output/location/coordinate_regressor/model.pt
@@ -103,6 +103,14 @@ VMF_HEAD_ARGS ?= --n-train $(N_TRAIN)
 vmf_head: $(VMF_HEAD)
 $(VMF_HEAD): $(SPLITS_FILE) | $(STAMP)
 	$(PYTHON) scripts/location/model/train_vmf_head.py $(VMF_HEAD_ARGS)
+
+# The flow matching model. Settings: FLOW_ARGS, for example "--depth 8 --guidance 2". A full run
+# needs a GPU, see train_flow_matching.sbatch.
+FLOW      := output/location/flow_matching/model.pt
+FLOW_ARGS ?= --n-train $(N_TRAIN)
+flow_matching: $(FLOW)
+$(FLOW): $(SPLITS_FILE) | $(STAMP)
+	$(PYTHON) scripts/location/model/train_flow_matching.py $(FLOW_ARGS)
 
 # The old country head (read by run and explain), still made by run_baselines.py. It gets
 # its own target when it is retired.
