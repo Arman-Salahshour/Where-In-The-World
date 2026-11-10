@@ -2,6 +2,8 @@
 
 python scripts/run_sanity.py                  # mean-map check on all images, class check on 200
 python scripts/run_sanity.py --model flow     # flow: second target = a distant second location
+python scripts/run_sanity.py --model flow --n-images 900 --shard 0 --n-shards 8   # one of 8 jobs
+python scripts/run_sanity.py --model flow --n-images 900 --merge --n-shards 8     # combine (CPU)
 
 Needs output/explain/faithfulness/ from scripts/run_faithfulness.py. GPU needed (class check).
 Writes output/explain/sanity/ (flow: output/explain_flow/sanity/):
@@ -10,6 +12,8 @@ Writes output/explain/sanity/ (flow: output/explain_flow/sanity/):
     summary.csv             mean with 95% bootstrap CI and median per method
     maps_top2_<method>.npz  maps for the second class (reused when the script is rerun)
     mean_maps.png           mean map of each method
+With --shard, only that part's second-class maps are computed, in <out>/shards/<shard>/;
+--merge combines them and writes the files above (same --n-images in both).
 """
 
 import argparse
@@ -46,6 +50,13 @@ from g07.explain import (  # noqa: E402
     mean_map_similarity,
     save_maps,
 )
+from g07.explain.shards import (  # noqa: E402
+    add_shard_args,
+    check_shard_args,
+    merge_npz,
+    prepare_shard_dir,
+    shard_positions,
+)
 from g07.plotting import set_theme  # noqa: E402
 from g07.utils import seed_everything  # noqa: E402
 
@@ -68,7 +79,9 @@ def main():
     parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=C.SEED)
+    add_shard_args(parser)
     args = parser.parse_args()
+    check_shard_args(parser, args)
 
     seed_everything(args.seed)
     set_theme()
@@ -88,6 +101,49 @@ def main():
         print(f"no A5 maps for {missing}, skipped")
     maps = {m: v for m, v in maps.items() if v is not None}
 
+    # the class check runs on a seeded part of the images: maps for the second class
+    # (flow: a distant second location)
+    rng = np.random.default_rng(args.seed)
+    pos = np.sort(rng.choice(len(ids), size=min(args.n_images, len(ids)), replace=False))
+    part_ids = [ids[p] for p in pos]
+
+    if args.merge:
+        for method in maps:
+            merged = merge_npz(out, f"maps_top2_{method}.npz", part_ids, args.n_shards)
+            if merged is None:
+                raise FileNotFoundError(f"no shard has second-class maps of {method}")
+            save_maps(out / f"maps_top2_{method}.npz", part_ids, merged["maps"], merged["targets"])
+    else:
+        # this job's images of the part (all of them without --shard)
+        if args.shard is not None:
+            pos_job = pos[shard_positions(len(pos), args.batch_size, args.shard, args.n_shards)]
+            dest = prepare_shard_dir(out, args.shard, [ids[p] for p in pos_job])
+        else:
+            pos_job, dest = pos, out
+        job_ids = [ids[p] for p in pos_job]
+        second = second_targets[torch.as_tensor(pos_job)]
+
+        options = {"ig": {"steps": args.ig_steps}, "shapley": {"n_perm": args.n_perm}}
+        model = images = None
+        for method in maps:
+            path = dest / f"maps_top2_{method}.npz"
+            if load_maps(path, job_ids) is not None:
+                continue
+            if model is None:
+                model = load_explained_model(args.model, args.head, args.flow_dir, args.ode_steps)
+                images = load_subset_images(
+                    sub.iloc[pos_job], load_splits(), args.batch_size, args.num_workers
+                )
+            batches = [(x,) for x in images.split(args.batch_size)]
+            top2, _, _ = attribute_loader(
+                model, batches, method=method, targets=second, **options.get(method, {})
+            )
+            save_maps(path, job_ids, top2, second.numpy())
+            print(f"{method}: second-class maps -> {path}")
+        if args.shard is not None:
+            print("->", dest)
+            return
+
     # 1. mean-map similarity on all images
     rows = []
     for method, m in maps.items():
@@ -97,26 +153,10 @@ def main():
         ]
     table = pd.DataFrame(rows)
 
-    # 2. class sensitivity on a seeded part of the images: maps for the second class
-    # (flow: a distant second location)
-    rng = np.random.default_rng(args.seed)
-    pos = np.sort(rng.choice(len(ids), size=min(args.n_images, len(ids)), replace=False))
-    part_ids = [ids[p] for p in pos]
-    model = load_explained_model(args.model, args.head, args.flow_dir, args.ode_steps)
-    images = load_subset_images(sub.iloc[pos], load_splits(), args.batch_size, args.num_workers)
-    second = second_targets[torch.as_tensor(pos)]
-
-    options = {"ig": {"steps": args.ig_steps}, "shapley": {"n_perm": args.n_perm}}
+    # 2. class sensitivity
     class_rows = []
     for method in maps:
-        path = out / f"maps_top2_{method}.npz"
-        top2 = load_maps(path, part_ids)
-        if top2 is None:
-            batches = [(x,) for x in images.split(args.batch_size)]
-            top2, _, _ = attribute_loader(
-                model, batches, method=method, targets=second, **options.get(method, {})
-            )
-            save_maps(path, part_ids, top2, second.numpy())
+        top2 = load_maps(out / f"maps_top2_{method}.npz", part_ids)
         rho = class_sensitivity(maps[method][pos], top2)
         class_rows += [
             {"id": i, "method": method, "class_rho": r} for i, r in zip(part_ids, rho, strict=True)
