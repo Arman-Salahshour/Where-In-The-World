@@ -5,7 +5,7 @@
 import numpy as np
 import torch
 
-from g07 import sphere
+from g07.location import sphere, vmf
 from g07.location.flow_matching import (
     FlowPredictor,
     VelocityNet,
@@ -40,7 +40,7 @@ def test_flow_learns_where_each_condition_puts_its_samples():
     rng = np.random.default_rng(0)
     centres = np.array([[59.9, 10.7], [35.7, 139.7], [-22.9, -43.2]])
     labels = rng.integers(3, size=1500)
-    latlon = np.stack([sphere.sample_vmf(centres[k], 2000.0, 1, rng)[0] for k in labels])
+    latlon = np.stack([vmf.sample_vmf(centres[k], 2000.0, 1, rng)[0] for k in labels])
     net = fit_flow(np.eye(3)[labels], latlon, hidden=(64, 64), steps=800, batch_size=256)
 
     for k in range(3):
@@ -87,12 +87,12 @@ def test_flow_density_matches_the_true_density_and_integrates_to_one():
     torch.manual_seed(0)
     rng = np.random.default_rng(0)
     centre, kappa = np.array([40.0, 10.0]), 8.0  # a wide blob, easy to learn
-    latlon = sphere.sample_vmf(centre, kappa, 3000, rng)
+    latlon = vmf.sample_vmf(centre, kappa, 3000, rng)
     net = fit_flow(np.zeros((3000, 1)), latlon, hidden=(64, 64), steps=2500, batch_size=256)
 
-    test_points = sphere.sample_vmf(centre, kappa, 300, rng)
+    test_points = vmf.sample_vmf(centre, kappa, 300, rng)
     got = flow_log_density(net, np.zeros((300, 1)), test_points, steps=50)
-    want = sphere.vmf_logpdf(test_points, centre, kappa)
+    want = vmf.vmf_logpdf(test_points, centre, kappa)
     assert np.abs(got - want).mean() < 0.2
 
     lat, lon = np.meshgrid(np.arange(-87.5, 90, 5.0), np.arange(-177.5, 180, 5.0), indexing="ij")

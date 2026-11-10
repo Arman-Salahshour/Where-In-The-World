@@ -7,7 +7,6 @@ import pytest
 import torch
 from torch import nn
 
-from g07 import sphere
 from g07.explain import (
     GeoLocator,
     attribute,
@@ -19,6 +18,7 @@ from g07.explain import (
 )
 from g07.explain.flow import second_location
 from g07.interfaces import EmbeddingSet
+from g07.location import sphere
 from g07.location.flow_matching import VelocityNet, flow_log_density
 
 

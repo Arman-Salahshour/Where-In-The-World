@@ -61,6 +61,7 @@ def make_tables(log: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
             ("test", "country_acc"),
             ("test", "haversine_km_median"),
             ("test", "haversine_km_mean"),
+            ("test", "geoscore_mean"),
             ("val", "country_acc"),
             ("val", "haversine_km_median"),
         ],

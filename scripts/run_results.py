@@ -3,8 +3,8 @@ as a world map with a heatmap of its predicted location.
 
 python scripts/run_results.py
 
-Needs the splits and embeddings (see README) and make baselines. Writes output/results/
-(results.json, results.csv, predictions) and output/figures/world_map_<id>.png.
+Needs make embeddings and make baselines. Writes output/results/ (results.json, results.csv,
+predictions) and output/figures/world_map_<id>.png.
 """
 
 import argparse
@@ -22,11 +22,11 @@ import g07.constants as C  # noqa: E402
 import g07.interfaces as I  # noqa: E402
 from g07.data.embeddings import load_embedding_set  # noqa: E402
 from g07.data.osv5m import load_splits, read_image  # noqa: E402
-from g07.evaluation import evaluate_predictions  # noqa: E402
 from g07.location.knn import KnnPredictor  # noqa: E402
-from g07.maps import plot_prediction_map  # noqa: E402
+from g07.location.metrics import evaluate_predictions  # noqa: E402
+from g07.location.sphere import haversine_km  # noqa: E402
+from g07.location.viz.static_map import plot_prediction_map  # noqa: E402
 from g07.plotting import set_theme  # noqa: E402
-from g07.sphere import haversine_km  # noqa: E402
 
 
 def main():

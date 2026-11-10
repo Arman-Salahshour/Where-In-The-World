@@ -3,7 +3,7 @@
 import numpy as np
 
 from g07.interfaces import load_boxes, save_boxes
-from g07.ocr import detect_text, detection_fraction
+from g07.ocr import classify_ocr, detect_text, detection_fraction
 
 
 class FakeReader:
@@ -40,3 +40,61 @@ def test_fraction_includes_images_without_text():
     negative = detect_text(image, FakeReader(), "two", min_confidence=1.0)
     assert detection_fraction([positive, negative]) == 0.5
     assert detection_fraction([]) == 0.0
+
+
+def test_detect_text_preserves_text_and_boxes():
+    """
+    Input:
+        None: Uses a synthetic image and fake OCR reader.
+    Output:
+        None: Verifies recognized text, confidence, and coordinates.
+    """
+    image = np.zeros((80, 80, 3), dtype=np.uint8)
+    item, detections = detect_text(
+        image,
+        FakeReader(),
+        "42",
+        0.3,
+        return_detections=True,
+    )
+    assert len(item.boxes) == 2
+    assert [detection["text"] for detection in detections] == [
+        "STOP",
+        "EDGE",
+    ]
+    assert detections[0]["confidence"] == 0.9
+    assert detections[1]["xyxy"] == [0, 0, 5, 10]
+
+
+def test_classify_ocr_regions():
+    """
+    Input:
+        None: Uses synthetic OCR detections.
+    Output:
+        None: Verifies metatext and scene-text classifications.
+    """
+    detections = [
+        {"text": "TIME", "xyxy": [81, 0, 99, 8]},
+        {"text": "SIGN", "xyxy": [35, 0, 65, 8]},
+        {"text": "CREDIT", "xyxy": [12, 93, 88, 99]},
+    ]
+    category, flags = classify_ocr(detections, 100)
+
+    assert category == "metatext"
+    assert flags == [True, True, True]
+    assert classify_ocr(detections[:1], 100)[0] == "metatext"
+    assert classify_ocr([], 100) == ("no_text", [])
+
+
+def test_detect_text_keeps_legacy_return_type():
+    """
+    Input:
+        None: Uses a synthetic image and fake OCR reader.
+    Output:
+        None: Verifies backward compatibility with ImageBoxes.
+    """
+    image = np.zeros((80, 80, 3), dtype=np.uint8)
+    item = detect_text(image, FakeReader(), "42")
+
+    assert item.image_id == "42"
+    assert len(item.boxes) == 2

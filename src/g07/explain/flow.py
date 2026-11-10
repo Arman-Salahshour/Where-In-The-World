@@ -19,8 +19,8 @@ import torch
 from torch import nn
 
 import g07.constants as C
-from g07 import sphere
 from g07.interfaces import read_results
+from g07.location import sphere
 from g07.location.flow_matching import FlowPredictor, VelocityNet
 
 # A14: the flow trained on all train images

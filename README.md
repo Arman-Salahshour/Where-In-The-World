@@ -62,9 +62,8 @@ that `output/embeddings/splits.parquet` exists.
   `output/embeddings/splits.parquet` (`id`, `split`, `rank`, `latitude`, `longitude`, `country`,
   `sequence`, and `image_path` for test images):
   - **test**: the official OSV-5M test set (210,122 images).
-  - **val**: whole Mapillary one image from each of 20k different sequences, fixed.
-  - **train**: the rest of the train pool, without every image closer than 1 km to a val image
-    (126,532 removed). 4,748,152 images.
+  - **val**: 20,000 random images of the train pool, each from a different Mapillary
+  - **train**: the rest of the train pool, without the other images of the val sequences and everything closer than 1 km to a val image (about 427k removed in total). 4,447,130 images.
   - `rank` is a seeded shuffle inside each split. `rank < N` is the first N images, and a smaller
     train set is always contained in a larger one (`C.TRAIN_SIZES`, data scaling study).
 - Only test images are kept as images, as `input/osv5m/images/test/NN.zip` (`image_path` is
@@ -128,7 +127,7 @@ make explain N_EXPLAIN=50
 python scripts/run_explain.py --method grad_x_input --no-dino
 ```
 
-It needs the splits (see Data and emebeddings) and builds the head first if it is missing. The first run downloads
+It needs the splits (see Data and embeddings) and builds the head first if it is missing. The first run downloads
 Grounding DINO (~700 MB), so set `HF_HOME` somewhere with space on your work space.
 
 Output in `output/explain/`:
