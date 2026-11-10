@@ -34,7 +34,7 @@ from torch import nn
 
 from g07.interfaces import EmbeddingSet, Prediction, VmfMixture
 from g07.location import sphere, vmf
-from g07.location.metrics import geoscore, mean_distance_km, median_distance_km
+from g07.location.metrics import distance_summary
 
 NAME = "vmf_head"
 KAPPA_MIN = 1.0  # a very wide blob
@@ -48,7 +48,7 @@ class VmfConfig:
     width: int = 1024  # units per hidden layer
     depth: int = 6  # hidden layers
     dropout: float = 0.1
-    kappa_max: float = 3e4  # the narrowest blob, 1e4 is a blob of about 64 km
+    kappa_max: float = 3e4  # the narrowest blob, 3e4 is a blob of about 37 km
     lr: float = 1e-3  # peak learning rate of the one cycle schedule
     weight_decay: float = 1e-2
     batch_size: int = 256
@@ -138,12 +138,7 @@ def _score(model: VmfHead, embeddings, latlon, device) -> dict[str, float]:
     target = torch.as_tensor(sphere.latlon_to_xyz(latlon), dtype=torch.float32, device=device)
     guess = sphere.xyz_to_latlon(best_centres(*params).cpu().numpy())
     km = sphere.haversine_km(latlon, guess)
-    return {
-        "nll": mixture_nll(*params, target).item(),
-        "median_km": median_distance_km(km),
-        "mean_km": mean_distance_km(km),
-        "geoscore": float(np.mean(geoscore(km))),
-    }
+    return {"nll": mixture_nll(*params, target).item(), **distance_summary(km)}
 
 
 def score(model: VmfHead, data: EmbeddingSet, device: str = "cpu") -> dict[str, float]:

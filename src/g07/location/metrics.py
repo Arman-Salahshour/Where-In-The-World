@@ -3,6 +3,7 @@
     mean_distance_km         mean of the distances, hurt by a few far misses
     median_distance_km       median of the distances, robust against far misses
     geoscore                 GeoGuessr score of a distance in km
+    distance_summary         median, mean and GeoScore of a set of distances in one dict
     country_accuracy         share of images with the right country
     negative_log_likelihood  minus the log density at the true location
     localizability           negative entropy of the predicted density, how peaked it is
@@ -56,6 +57,15 @@ def geoscore(distance_km: np.ndarray | float) -> np.ndarray | float:
     guess costs at most 5000 points.
     """
     return GEOSCORE_MAX * np.exp(-np.asarray(distance_km, dtype=float) / GEOSCORE_DECAY_KM)
+
+
+def distance_summary(distances_km: np.ndarray) -> dict[str, float]:
+    """Median and mean of the distances in km and the mean GeoScore, as a dict."""
+    return {
+        "median_km": median_distance_km(distances_km),
+        "mean_km": mean_distance_km(distances_km),
+        "geoscore": float(np.mean(geoscore(distances_km))),
+    }
 
 
 def country_accuracy(true_countries: Sequence[str], predictions: Sequence[str]) -> float:

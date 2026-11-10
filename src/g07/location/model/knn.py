@@ -142,5 +142,4 @@ class KnnPredictor:
         """
         if self.config.point == "mean":
             return tuple(float(v) for v in sphere.mean_direction(places, weights))
-        distances = sphere.haversine_km(places[:, None, :], places[None, :, :])
-        return tuple(float(v) for v in places[np.argmin(distances @ weights)])
+        return tuple(float(v) for v in sphere.medoid(places, weights))

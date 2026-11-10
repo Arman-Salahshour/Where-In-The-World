@@ -5,6 +5,7 @@ Used by the baselines, the flow matching model, the metrics and the maps.
     latlon_to_xyz, xyz_to_latlon   convert between degrees and unit vectors
     haversine_km                   great circle distance
     mean_direction                 average location of points on the sphere
+    medoid                         the point closest to all the others
     sample_uniform                 points spread uniformly over the sphere
     log_map, exp_map, geodesic     walk on the sphere and back
     tangent_basis                  two directions to walk in at a point
@@ -56,6 +57,21 @@ def mean_direction(latlon: np.ndarray, weights: np.ndarray | None = None) -> np.
     xyz = latlon_to_xyz(latlon)
     w = np.ones(len(xyz)) if weights is None else np.asarray(weights, dtype=np.float64)
     return xyz_to_latlon((xyz * w[:, None]).sum(axis=0))
+
+
+def medoid(latlon: np.ndarray, weights: np.ndarray | None = None) -> np.ndarray:
+    """The point of (..., n, 2) with the smallest summed distance to all the others.
+
+    Unlike the mean it is always one of the points, so with points in two far apart groups it
+    stays in the larger group. With weights (..., n) the distances to heavier points count more.
+    Returns (..., 2), one medoid for every group of n points.
+    """
+    latlon = np.asarray(latlon, dtype=np.float64)
+    distances = haversine_km(latlon[..., :, None, :], latlon[..., None, :, :])  # (..., n, n)
+    if weights is not None:
+        distances = distances * np.asarray(weights, dtype=np.float64)[..., None, :]
+    best = distances.sum(axis=-1).argmin(axis=-1)
+    return np.take_along_axis(latlon, best[..., None, None], axis=-2)[..., 0, :]
 
 
 def sample_uniform(n: int, rng: np.random.Generator | None = None) -> np.ndarray:
