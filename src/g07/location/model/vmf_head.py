@@ -44,15 +44,15 @@ KAPPA_MIN = 1.0  # a very wide blob
 class VmfConfig:
     """The settings of one training run. The defaults are the tuned ones."""
 
-    k: int = 5  # blobs per image
-    width: int = 512  # units per hidden layer
-    depth: int = 2  # hidden layers
+    k: int = 20  # blobs per image
+    width: int = 1024  # units per hidden layer
+    depth: int = 6  # hidden layers
     dropout: float = 0.1
-    kappa_max: float = 1e4  # the narrowest blob, 1e4 is a blob of about 64 km
+    kappa_max: float = 3e4  # the narrowest blob, 1e4 is a blob of about 64 km
     lr: float = 1e-3  # peak learning rate of the one cycle schedule
     weight_decay: float = 1e-2
-    batch_size: int = 512
-    epochs: int = 40
+    batch_size: int = 256
+    epochs: int = 80
     seed: int = 0
 
 
