@@ -58,17 +58,17 @@ LOSS_IMAGES = 20_000  # val images for the val loss after every epoch
 
 @dataclass(frozen=True)
 class FlowConfig:
-    """The settings of one training run. The defaults are the ones of the paper."""
+    """The settings of one training run. The defaults are the tuned ones."""
 
-    width: int = 512  # units of the residual stream
+    width: int = 768  # units of the residual stream
     depth: int = 12  # residual blocks
     condition_dropout: float = 0.1  # share of training images where the image is hidden
     alpha: float = -3.0  # the two numbers of the skewed sigmoid schedule
-    beta: float = 7.0
-    lr: float = 8e-4  # peak learning rate
-    weight_decay: float = 0.05
-    batch_size: int = 1024
-    epochs: int = 40
+    beta: float = 3.0
+    lr: float = 4e-4  # peak learning rate
+    weight_decay: float = 0.1
+    batch_size: int = 2048
+    epochs: int = 80
     warmup_steps: int = 500
     ema: float = 0.999  # decay of the averaged weights that are used after training
     grad_clip: float = 1.0
