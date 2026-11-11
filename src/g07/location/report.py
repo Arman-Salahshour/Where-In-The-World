@@ -20,7 +20,7 @@ import pandas as pd  # noqa: E402
 from g07.location.runlog import RUNS_PATH  # noqa: E402
 
 UNIFORM_NLL = float(np.log(4 * np.pi))  # NLL of a model that knows nothing: 2.531
-ORDER = ["coordinate_mlp", "knn", "vmf_mixture", "flow_matching"]
+ORDER = ["coordinate_regressor", "knn", "vmf_mixture", "flow_matching"]
 
 
 def load_log(path: str | Path = RUNS_PATH) -> pd.DataFrame:
@@ -125,7 +125,7 @@ def plot_median_vs_data(log: pd.DataFrame, path: Path) -> None:
 
 def plot_error_curves(selected: pd.DataFrame, path: Path) -> bool:
     """Share of images with an error below x km, for the newest run of every model.
-    Reads the per-image errors that run_baselines saves next to its results. Returns False if
+    Reads the per-image errors that the model scripts save next to its results. Returns False if
     no run has them."""
     newest = selected.drop_duplicates("model", keep="last")
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), sharey=True)

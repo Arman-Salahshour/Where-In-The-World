@@ -2,11 +2,14 @@ import numpy as np
 import pytest
 
 from g07.interfaces import EmbeddingSet, Prediction, VmfMixture
+from g07.location import sphere
 from g07.location.metrics import (
     GEOSCORE_DECAY_KM,
     country_accuracy,
+    distance_summary,
     evaluate_predictions,
     geoscore,
+    localizability,
     mean_distance_km,
     median_distance_km,
     negative_log_likelihood,
@@ -95,4 +98,41 @@ def test_evaluate_predictions_adds_an_nll_row():
         "haversine_km_median",
         "geoscore_mean",
         "nll",
+        "localizability",
     }
+
+
+def blob(kappa, centre=(59.9, 10.7)):
+    return VmfMixture(weights=np.array([1.0]), mus=np.array([centre]), kappas=np.array([kappa]))
+
+
+def test_uniform_density_gives_minus_log_four_pi():
+    value = localizability([blob(1e-9)], n_samples=2000)[0]
+    assert abs(value + np.log(4 * np.pi)) < 1e-3
+
+
+def test_a_sharper_density_is_more_localizable():
+    sharp, broad = localizability([blob(1e4), blob(10.0)], n_samples=2000)
+    assert sharp > broad > -np.log(4 * np.pi)
+
+
+def test_the_medoid_is_a_point_of_the_larger_group():
+    group = np.array([[10.0, 10.0], [10.1, 10.0], [10.0, 10.1], [-50.0, 100.0]])
+    assert sphere.haversine_km(sphere.medoid(group), np.array([10.0, 10.0])) < 20
+
+
+def test_the_medoid_works_for_a_batch_and_with_weights():
+    far = np.array([[-50.0, 100.0]])
+    groups = np.stack([np.vstack([[[10.0, 10.0]] * 2, far]), np.vstack([far, [[5.0, 5.0]] * 2])])
+    assert sphere.medoid(groups).shape == (2, 2)
+    # two heavy points in the south decide where the medoid is
+    points = np.array([[10.0, 10.0], [10.0, 11.0], [-50.0, 100.0]])
+    assert np.allclose(sphere.medoid(points, np.array([1.0, 1.0, 100.0])), [-50.0, 100.0])
+
+
+def test_the_distance_summary_has_median_mean_and_geoscore():
+    km = np.array([0.0, 100.0, 1000.0])
+    summary = distance_summary(km)
+    assert summary["median_km"] == 100.0
+    assert np.isclose(summary["mean_km"], 1100 / 3)
+    assert np.isclose(summary["geoscore"], geoscore(km).mean())

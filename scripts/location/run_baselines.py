@@ -1,38 +1,29 @@
-"""Train the baselines and the J6 vMF head on stored embeddings and write the results table.
+"""Train the country classifier and the J6 vMF head on stored embeddings.
 
-    embeddings  ->  fit_country, fit_coordinate, fit_vmf     one model each
-                ->  score: predict val and test, scored by the shared evaluation
-                ->  write_outputs, plot_errors:  results.csv, results.json, histogram
+    embeddings  ->  fit_country, fit_vmf     one model each, the kNN needs no training
+                ->  scoring.score_splits: predict val and test, scored by the shared metrics
+                ->  write_outputs:  results.csv, results.json
 
+The coordinate regressor has its own script, train_coordinate_regressor.py.
 Data: the first --n-train train images, and the first --n-eval val and test images (fixed).
 """
 
 import argparse
 import csv
 import json
-import os
 from pathlib import Path
 
-# Before importing matplotlib: a script never shows plots, and a Jupyter kernel exports
-# MPLBACKEND=module://matplotlib_inline... to every `!python ...` it starts.
-os.environ["MPLBACKEND"] = "Agg"
-
-import matplotlib  # noqa: E402
 import numpy as np
 import torch
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-
 from g07.constants import N_EVAL
 from g07.data.embeddings import load_embedding_set
-from g07.interfaces import EmbeddingSet, save_predictions, write_results
-from g07.location.knn import KnnPredictor
-from g07.location.metrics import evaluate_predictions
+from g07.interfaces import EmbeddingSet, write_results
+from g07.location.model.scoring import score_splits
+from g07.location.model.vmf_head import VmfPredictor, fit_from_embeddings
 from g07.location.runlog import log_run
-from g07.location.vmf_head import VmfPredictor, fit_from_embeddings
-from g07.models.baseline_training import COORD_SCALE, train_model, val_sets
-from g07.models.baselines import MLP, CoordinatePredictor, CountryPredictor
+from g07.models.baseline_training import train_model, val_sets
+from g07.models.baselines import MLP, CountryPredictor
 
 # Data
 
@@ -79,36 +70,6 @@ def fit_country(train, countries, val, options, args, out):
     return model
 
 
-def fit_coordinate(train, val, options, args, out):
-    """Coordinate regressor on the train rows that have coordinates. None if there are none."""
-    indices = np.flatnonzero(np.isfinite(train.lat) & np.isfinite(train.lon))
-    if not len(indices):
-        return None
-    coordinates = np.column_stack((train.lat[indices], train.lon[indices]))
-    if np.any(np.abs(coordinates[:, 0]) > 90) or np.any(np.abs(coordinates[:, 1]) > 180):
-        raise ValueError("training coordinates are outside geographic bounds")
-    input_dim = train.embeddings.shape[1]
-    model = train_model(
-        MLP(input_dim, 2),
-        train.embeddings[indices],
-        torch.tensor(coordinates / COORD_SCALE, dtype=torch.float32),
-        args.epochs,
-        args.lr,
-        False,
-        val=val,
-        **options,
-    )
-    torch.save(
-        {
-            "state_dict": model.state_dict(),
-            "input_dim": input_dim,
-            "coordinate_scale": COORD_SCALE.tolist(),
-        },
-        out / "coordinate_mlp.pt",
-    )
-    return model
-
-
 def fit_vmf(train, val_data, args, out):
     """The J6 head: a vMF mixture on the embedding, trained with the NLL of the true location."""
     head = fit_from_embeddings(
@@ -134,26 +95,6 @@ def fit_vmf(train, val_data, args, out):
 
 
 # Scoring and output
-
-
-def score(data: EmbeddingSet, predictors: list, out: Path) -> tuple[list, dict]:
-    """Predict val and test with every predictor, save the predictions and score them.
-    Returns the metric rows and the haversine errors of the coordinate MLP per split."""
-    rows, errors = [], {}
-    for split in ("val", "test"):
-        subset = data.select(split)
-        if not len(subset):
-            continue
-        for predictor in predictors:
-            predictions = predictor.predict(subset.embeddings, subset.ids)
-            save_predictions(predictions, out / f"{predictor.name}_{split}_predictions.json")
-            scored, distances = evaluate_predictions(subset, predictions, predictor.name, split)
-            rows.extend(scored)
-            if len(distances):
-                np.save(out / f"{predictor.name}_{split}_errors_km.npy", distances)
-            if len(distances) and predictor.name == "coordinate_mlp":
-                errors[split] = distances
-    return rows, errors
 
 
 def make_run_info(args, data: EmbeddingSet, train: EmbeddingSet, fitted: dict) -> dict:
@@ -186,29 +127,6 @@ def write_outputs(out: Path, rows: list, run_info: dict) -> None:
         for row in rows:
             writer.writerow([row.model, row.split, row.metric, row.value, row.n, row.notes])
     (out / "run_info.json").write_text(json.dumps(run_info, indent=2))
-
-
-def plot_errors(errors: dict, path: Path) -> None:
-    fig, ax = plt.subplots(figsize=(7, 4))
-    if errors:
-        for split, values in errors.items():
-            ax.hist(values, bins=min(15, max(1, len(values))), alpha=0.6, label=split)
-        ax.legend()
-    else:
-        ax.text(
-            0.5,
-            0.5,
-            "No held-out coordinate labels",
-            ha="center",
-            va="center",
-            transform=ax.transAxes,
-        )
-    ax.set_xlabel("Haversine error (km)")
-    ax.set_ylabel("Images")
-    ax.set_title("Coordinate MLP errors")
-    fig.tight_layout()
-    fig.savefig(path, dpi=140)
-    plt.close(fig)
 
 
 # Command line
@@ -284,33 +202,27 @@ def main() -> None:
 
     countries = sorted({country for country in train.country if country})
     need_val = args.verbose or args.early_stopping
-    country_val, coord_val = val_sets(data, countries) if need_val else (None, None)
+    country_val = val_sets(data, countries)[0] if need_val else None
     country_model = fit_country(train, countries, country_val, options, args, out)
-    coordinate_model = fit_coordinate(train, coord_val, options, args, out)
-    if country_model is None and coordinate_model is None:
+    has_locations = bool(np.isfinite(train.lat).any() and np.isfinite(train.lon).any())
+    if country_model is None and not has_locations:
         raise ValueError("no labeled training examples")
-    vmf_head = None
-    if coordinate_model is not None:  # there are train rows with coordinates
-        vmf_head = fit_vmf(train, data.select("val"), args, out)
+    vmf_head = fit_vmf(train, data.select("val"), args, out) if has_locations else None
 
     predictors = [
         CountryPredictor(country_model, countries) if country_model is not None else None,
-        CoordinatePredictor(coordinate_model) if coordinate_model is not None else None,
-        KnnPredictor(train),
         VmfPredictor(vmf_head) if vmf_head is not None else None,
     ]
-    rows, errors = score(data, [p for p in predictors if p is not None], out)
+    rows = []
+    for predictor in predictors:
+        if predictor is not None:
+            rows.extend(score_splits(predictor, data, out))
 
-    fitted = {
-        "country_mlp": country_model,
-        "coordinate_mlp": coordinate_model,
-        "vmf_head": vmf_head,
-    }
+    fitted = {"country_mlp": country_model, "vmf_head": vmf_head}
     run_info = make_run_info(args, data, train, fitted)
     write_outputs(out, rows, run_info)
     if not args.no_log:
         print("logged as run", log_run(rows, run_info, out, tag=args.tag))
-    plot_errors(errors, out / "haversine_errors.png")
     print(f"Saved {len(rows)} metric rows and model artifacts to {out}")
 
 

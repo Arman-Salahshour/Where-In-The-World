@@ -7,6 +7,7 @@ Building blocks, each draws one layer on world axes and works for any model:
     plot_contours        labelled level lines of any field on a lat/lon grid
     plot_paths           sampling paths from noise to the answer, with arrows
     plot_markers         true location and best guess
+    plot_hills           a density drawn as lit 3D hills
 
     world_grid           the lat/lon grid that the density and contour layers expect
     density_grid         density of a sample cloud on that grid (kernel smoothing of the samples)
@@ -16,10 +17,12 @@ A model only has to give a density array (from samples, or its exact density) an
 sampling paths.
 """
 
+import contourpy
 import numpy as np
 from matplotlib.axes import Axes
-from matplotlib.collections import LineCollection
-from matplotlib.colors import LightSource
+from matplotlib.collections import LineCollection, PathCollection
+from matplotlib.colors import LightSource, LinearSegmentedColormap, to_rgb
+from matplotlib.path import Path
 
 from g07.location import sphere, vmf
 from g07.location.viz import style
@@ -35,17 +38,22 @@ def plot_points(
     *,
     color: str = style.POINTS,
     label: str | None = None,
-    size: float = 4,
+    size: float | np.ndarray = 4,
     alpha: float = 0.6,
     max_points: int = 50_000,
     seed: int = 0,
 ) -> Axes:
-    """Dots at (lat, lon) in degrees. Draws at most max_points, a seeded random subset."""
+    """Dots at (lat, lon) in degrees. Draws at most max_points, a seeded random subset.
+
+    size is one dot area for all points, or an array with one area per point.
+    """
     style.world_axes(ax)
     lat, lon = np.asarray(lat), np.asarray(lon)
     if len(lat) > max_points:
         keep = np.random.default_rng(seed).choice(len(lat), max_points, replace=False)
         lat, lon = lat[keep], lon[keep]
+        if np.ndim(size) > 0:
+            size = np.asarray(size)[keep]
     ax.scatter(
         lon,
         lat,
@@ -129,6 +137,57 @@ def plot_density(
         origin="lower",
         interpolation="bilinear",
         zorder=2,
+    )
+    return style.world_axes(ax)
+
+
+def plot_hills(
+    ax: Axes,
+    lats,
+    lons,
+    density,
+    *,
+    color: str = style.DENSITY,
+    lift: float = 16.0,
+    lean: float = 0.08,
+    gamma: float = 0.6,
+    cutoff: float = 0.03,
+    levels: int = 30,
+    alpha: float = 0.3,
+) -> Axes:
+    """A density on a regular lat/lon grid drawn as translucent hills, like Dufour et al.
+
+    The hill is a stack of `levels` filled contours of the density. Each contour is shifted
+    north by lift degrees times its height and away from the middle of the map by lean times its
+    longitude, so the peaks stand out and lean outwards. The layers are translucent, so the hill
+    gets darker towards its peak and the coast stays visible through it. Heights are relative to
+    the highest peak, gamma < 1 lifts weak modes and cutoff is the lowest drawn height.
+    """
+    style.world_axes(ax)
+    height = np.clip(np.asarray(density, dtype=float) / np.max(density), 0, 1) ** gamma
+    contours = contourpy.contour_generator(
+        np.asarray(lons), np.asarray(lats), height, fill_type=contourpy.FillType.OuterCode
+    )
+    base = np.array(to_rgb(color))
+    ramp = LinearSegmentedColormap.from_list("hill", [0.5 * (1 - base) + base, base, 0.4 * base])
+    for i, level in enumerate(np.linspace(cutoff, 1.0, levels, endpoint=False)):
+        shapes, codes = contours.filled(level, 1.0 + 1e-4)  # everything above this height
+        paths = [
+            Path(np.column_stack([xy[:, 0] * (1 + lean * level), xy[:, 1] + lift * level]), code)
+            for xy, code in zip(shapes, codes, strict=True)
+        ]
+        if paths:
+            layer = PathCollection(
+                paths,
+                facecolors=[ramp((level - cutoff) / (1 - cutoff))],
+                edgecolors="none",
+                alpha=alpha,
+                zorder=2 + i * 1e-3,
+            )
+            ax.add_collection(layer)
+    # the coast again on top, faint: where it lies on land it changes nothing, over a hill it shows
+    ax.add_collection(
+        LineCollection(style.land_rings(), colors=style.COAST, linewidths=0.5, alpha=0.4, zorder=3)
     )
     return style.world_axes(ax)
 

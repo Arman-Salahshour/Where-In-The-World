@@ -105,6 +105,11 @@ class EmbeddingSet:
             split=[self.split[i] for i in idx],
         )
 
+    def located(self) -> tuple[np.ndarray, np.ndarray]:
+        """Embeddings (N, D) and (lat, lon) (N, 2) of the rows that have a location."""
+        keep = np.flatnonzero(np.isfinite(self.lat) & np.isfinite(self.lon))
+        return self.embeddings[keep], np.column_stack([self.lat[keep], self.lon[keep]])
+
     def save(self, path: PathLike) -> None:
         np.savez_compressed(
             _prepare(path),

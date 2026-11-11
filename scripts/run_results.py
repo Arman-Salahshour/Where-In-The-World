@@ -22,8 +22,8 @@ import g07.constants as C  # noqa: E402
 import g07.interfaces as I  # noqa: E402
 from g07.data.embeddings import load_embedding_set  # noqa: E402
 from g07.data.osv5m import load_splits, read_image  # noqa: E402
-from g07.location.knn import KnnPredictor  # noqa: E402
 from g07.location.metrics import evaluate_predictions  # noqa: E402
+from g07.location.model.knn import KnnConfig, KnnModel, KnnPredictor  # noqa: E402
 from g07.location.sphere import haversine_km  # noqa: E402
 from g07.location.viz.static_map import plot_prediction_map  # noqa: E402
 from g07.plotting import set_theme  # noqa: E402
@@ -45,7 +45,7 @@ def main():
 
     # 1. A placeholder on val and test
     emb = load_embedding_set(args.n_train, n_val=args.n_eval, n_test=args.n_eval)
-    knn = KnnPredictor(emb.select("train"), k=args.k)
+    knn = KnnPredictor(KnnModel(emb.select("train")), KnnConfig(k=args.k))
     rows = []
     for split in ("val", "test"):
         subset = emb.select(split)
@@ -65,7 +65,8 @@ def main():
         print(f"no baseline results in {baseline_results}: run make baselines")
 
     # 3. one results table
-    I.write_results(rows, args.out_dir / "results.json", run_info={"seed": C.SEED, "knn_k": knn.k})
+    run_info = {"seed": C.SEED, "knn_k": knn.config.k}
+    I.write_results(rows, args.out_dir / "results.json", run_info=run_info)
     table = pd.DataFrame([asdict(r) for r in rows])
     table.to_csv(args.out_dir / "results.csv", index=False)
     wide = table.pivot_table(index=["model", "split"], columns="metric", values="value")
@@ -90,7 +91,7 @@ def main():
     ax_img.set_title(f"test image {image_id} ({test.country[i] or 'unknown country'})")
 
     plot_prediction_map(ax_map, pred, true_latlon if has_truth else None, locations)
-    title = f"{knn.name}: density of the {knn.k} nearest training images"
+    title = f"{knn.name}: density of the {knn.config.k} nearest training images"
     if has_truth:
         error = haversine_km(np.array(true_latlon), np.array(pred.point))
         title += f", point error {error:.0f} km"
