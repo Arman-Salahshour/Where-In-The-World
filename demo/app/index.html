@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Beat the Model</title>
+  <link rel="icon" href="data:,">  <!-- no tab icon, so the browser does not ask for one -->
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/game.css">
+</head>
+<body>
+  <!-- The round: the photo fills the screen, the pin map sits bottom-right. -->
+  <main id="round">
+    <div id="photo" class="photo">
+      <div class="photo-blur"></div>  <!-- the same photo, blurred, fills the sides -->
+      <img class="photo-img" alt="Where was this photo taken?" draggable="false">
+    </div>
+
+    <div id="hint" class="hint">Scroll to zoom, drag to look around</div>
+
+    <div id="guess-panel" class="guess-panel">
+      <div id="map" class="pin-map"></div>
+      <button id="guess" class="btn btn-guess" disabled>Place a pin</button>
+    </div>
+  </main>
+
+  <div id="error" class="error" hidden></div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
