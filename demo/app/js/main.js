@@ -7,6 +7,7 @@ import { loadRounds } from "./data.js";
 import { createMap, fitWorld, makeLine, makePin, makeTruth } from "./pinmap.js";
 import { PhotoViewer } from "./photo.js";
 import { animate, pause, stopCounting } from "./countup.js";
+import { hideModelView, setUpModelView, showModelView } from "./modelview.js";
 import { formatKm, geoscore, haversineKm, MAX_POINTS } from "./score.js";
 
 const params = new URLSearchParams(location.search);
@@ -24,6 +25,7 @@ let entry = null; // the image of this round
 let viewer = null; // the photo viewer
 let map = null; // the small pin map
 let pin = null; // the player's pin, or null
+let lastGuess = null; // the submitted guess {lat, lon}, or null without a pin
 let locked = false; // the map stays big after a click/tap, until the pointer leaves it
 let seen = new Set(); // ids shown already; cleared when every image was shown
 let deadline = 0; // when the round ends (performance.now() time)
@@ -41,6 +43,10 @@ async function start() {
   map.on("click", (e) => placePin(e.latlng));
   guessButton.addEventListener("click", submit);
   document.getElementById("next").addEventListener("click", () => startRound(pickImage()));
+  document.getElementById("mv-next").addEventListener("click", () => startRound(pickImage()));
+  document.getElementById("show-model").addEventListener("click", () => showModelView(entry, lastGuess));
+  document.getElementById("mv-back").addEventListener("click", hideModelView);
+  setUpModelView(rounds.palettes);
 
   const wanted = rounds.images.find((e) => e.id === params.get("id"));
   startRound(wanted || pickImage());
@@ -65,6 +71,7 @@ function startRound(next) {
   console.log("showing", entry.id, entry.country_name); // for us, not on screen
 
   resultBox.hidden = true;
+  hideModelView();
   viewer.show(entry.image);
   if (pin) pin.remove();
   pin = null;
@@ -128,6 +135,7 @@ function submit() {
     km = haversineKm(guess, truth);
     points = Math.round(geoscore(km));
   }
+  lastGuess = guess;
   showResult(truth, guess, km, points);
 }
 

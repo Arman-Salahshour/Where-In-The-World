@@ -51,7 +51,54 @@
           <div id="model-km" class="side-km"></div>
         </div>
       </div>
-      <button id="next" class="btn btn-guess btn-next">Next photo</button>
+      <div class="buttons">
+        <button id="show-model" class="btn btn-model">Show the model's view</button>
+        <button id="next" class="btn btn-guess btn-next">Next photo</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- The model's view: where the model thought the photo was, and what it looked at. -->
+  <section id="model-view" class="model-view" hidden>
+    <div class="mv-panel mv-map-panel">
+      <div class="mv-head">
+        <h2>Where the model thought it was</h2>
+        <div class="switch" id="hills-switch">
+          <button data-hills="zoom" class="on">Close-up</button>
+          <button data-hills="world">Whole world</button>
+        </div>
+      </div>
+      <div id="mv-map" class="mv-map"></div>
+      <div class="legend">
+        <span><i class="dot dot-you"></i>Your guess</span>
+        <span><i class="dot dot-truth"></i>Right place</span>
+        <span><i class="dot dot-model"></i>Model's best guess</span>
+        <span><i class="dot dot-hills"></i>Hills: where the model thinks it could be</span>
+      </div>
+    </div>
+
+    <div class="mv-panel mv-photo-panel">
+      <div class="mv-head">
+        <h2>What the model looked at</h2>
+        <div class="switch switch-many">
+          <button id="toggle-heat" class="on">Heatmap</button>
+          <button id="toggle-boxes" class="on">Clues</button>
+        </div>
+      </div>
+      <div id="mv-photo" class="mv-photo">
+        <img id="mv-img" alt="The photo as the model saw it" draggable="false">
+        <img id="mv-heat" class="mv-heat" alt="" draggable="false">
+        <div id="mv-boxes" class="mv-boxes"></div>
+      </div>
+      <p class="mv-text">
+        <b class="glow">Bright areas</b> pushed the model most towards its guess.
+        <b class="box-word">Boxes</b> are clues an object detector found in the photo.
+      </p>
+    </div>
+
+    <div class="mv-buttons">
+      <button id="mv-back" class="btn btn-model">Back</button>
+      <button id="mv-next" class="btn btn-guess btn-next">Next photo</button>
     </div>
   </section>
 

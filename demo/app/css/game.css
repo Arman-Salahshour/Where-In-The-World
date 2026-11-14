@@ -301,3 +301,157 @@ html, body {
   text-align: center;
   z-index: 100;
 }
+
+/* ---------------- result buttons ---------------- */
+
+.buttons { display: flex; gap: 1rem; margin-top: 0.6rem; }
+.buttons .btn-next, .mv-buttons .btn-next { margin-top: 0; }
+.btn-model {
+  background: #5b3fb6;
+  box-shadow: 0 5px 0 #3b2780;
+  font-size: 1.1rem;
+  padding: 1rem 2.2rem;
+}
+
+/* ---------------- the model's view ---------------- */
+
+.model-view {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: 1fr auto;
+  gap: 1.2rem 1.6rem;
+  padding: 1.4rem 1.8rem 1.6rem;
+  background: linear-gradient(160deg, var(--bg-top), var(--bg-bottom));
+  z-index: 30;
+}
+.mv-panel { display: flex; flex-direction: column; gap: 0.7rem; min-height: 0; min-width: 0; }
+.mv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.mv-head h2 { margin: 0; font-size: 1.2rem; font-weight: 800; white-space: nowrap; }
+
+.mv-map {
+  flex: 1;
+  min-height: 0;
+  border-radius: 1rem;
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  background: var(--sea);
+}
+.mv-map.leaflet-container { background: var(--sea); font: inherit; }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.4rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.legend span { display: flex; align-items: center; gap: 0.45rem; }
+.dot { display: inline-block; width: 0.9rem; height: 0.9rem; border-radius: 50%; }
+.dot-you { background: var(--pin); }
+.dot-truth { background: #fff; border: 3px solid #1f9f5a; }
+.dot-model { background: var(--model); border: 3px solid #fff; }
+.dot-hills { width: 2.2rem; border-radius: var(--radius); } /* gradient set by JS */
+
+/* the model's best guess: a teal dot with a white ring */
+.model-mark {
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  background: var(--model);
+  border: 4px solid #fff;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+}
+
+/* the photo, square, as large as fits next to the map */
+.mv-photo-panel { width: min(70vh, 44vw); }
+.mv-photo {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 1rem;
+  overflow: hidden;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  background: #000;
+}
+.mv-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mv-heat { opacity: 1; transition: opacity 0.3s ease; }
+.mv-boxes { position: absolute; inset: 0; transition: opacity 0.3s ease; }
+.mv-photo.no-heat .mv-heat { opacity: 0; }
+.mv-photo.no-boxes .mv-boxes { opacity: 0; }
+
+.clue {
+  position: absolute;
+  border: 3px solid #4fd1c5;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+.clue span {
+  position: absolute;
+  left: -3px;
+  bottom: 100%;
+  margin-bottom: 3px;
+  padding: 0.1rem 0.45rem;
+  border-radius: 6px;
+  background: #4fd1c5;
+  color: #0f1435;
+  font-size: 0.75rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.clue.below span { bottom: auto; top: 100%; margin: 3px 0 0; } /* a box at the top edge */
+
+.mv-text { margin: 0; font-size: 0.95rem; line-height: 1.45; color: var(--muted); }
+.mv-text b { color: var(--text); }
+.mv-text .glow { color: #ffb347; }
+.mv-text .box-word { color: #4fd1c5; }
+
+.mv-buttons {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+}
+
+/* on/off switches: round pills, the active one is filled */
+.switch {
+  display: flex;
+  padding: 0.25rem;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.1);
+}
+.switch button {
+  border: none;
+  border-radius: var(--radius);
+  padding: 0.45rem 1rem;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.switch button.on { background: #fff; color: #1b2250; }
+.switch-many { gap: 0.3rem; }
+
+/* smaller markers on the model's map, so the hills stay visible; smallest on the whole world */
+.mv-map .pin { width: 16px; height: 16px; margin: -16px 0 0 -8px; border-width: 2px; }
+.mv-map .truth, .mv-map .model-mark { width: 12px; height: 12px; margin: -6px 0 0 -6px; border-width: 2.5px; }
+.mv-map .truth { box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, 0.5); }
+.mv-map.world .pin { width: 9px; height: 9px; margin: -9px 0 0 -4.5px; border-width: 1.5px; }
+.mv-map.world .truth, .mv-map.world .model-mark { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-width: 1.5px; }
+.mv-map.world .truth { box-shadow: 0 0 0 1px #fff; }
+.mv-map.world .model-mark { border-width: 1px; }
