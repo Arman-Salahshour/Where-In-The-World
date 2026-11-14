@@ -1,7 +1,9 @@
-// One round after another. Look at the photo, pin a guess within 30 s, then see the map
-// with the right place, and your points and distance counting up next to the model's.
+// The game: start screen -> 5 rounds -> end screen -> play again.
+// A round: look at the photo, pin a guess within 30 s, then see the map with the right place,
+// and your points and distance counting up next to the model's.
 //
-// URL options (for testing): ?id=<image id> starts with that image, ?seconds=<n> sets the timer.
+// URL options (for testing): ?id=<image id> puts that image in round 1, ?seconds=<n> sets
+// the timer.
 
 import { loadRounds } from "./data.js";
 import { createMap, fitWorld, makeLine, makePin, makeTruth } from "./pinmap.js";
@@ -9,6 +11,7 @@ import { PhotoViewer } from "./photo.js";
 import { animate, pause, stopCounting } from "./countup.js";
 import { hideModelView, setUpModelView, showModelView } from "./modelview.js";
 import { formatKm, geoscore, haversineKm, MAX_POINTS } from "./score.js";
+import { Deck } from "./deck.js";
 
 const params = new URLSearchParams(location.search);
 const ROUND_SECONDS = Number(params.get("seconds")) || 30;
@@ -27,7 +30,9 @@ let map = null; // the small pin map
 let pin = null; // the player's pin, or null
 let lastGuess = null; // the submitted guess {lat, lon}, or null without a pin
 let locked = false; // the map stays big after a click/tap, until the pointer leaves it
-let seen = new Set(); // ids shown already; cleared when every image was shown
+let deck = null; // deals the images of each game
+let game = []; // the images of this game, one per round
+let results = []; // per round: {entry, km, points} (km null without a pin)
 let deadline = 0; // when the round ends (performance.now() time)
 let ticking = false; // is the timer running?
 
@@ -42,24 +47,37 @@ async function start() {
   setUpPanel();
   map.on("click", (e) => placePin(e.latlng));
   guessButton.addEventListener("click", submit);
-  document.getElementById("next").addEventListener("click", () => startRound(pickImage()));
-  document.getElementById("mv-next").addEventListener("click", () => startRound(pickImage()));
+  document.getElementById("next").addEventListener("click", nextRound);
+  document.getElementById("mv-next").addEventListener("click", nextRound);
+  document.getElementById("play").addEventListener("click", newGame);
+  document.getElementById("again").addEventListener("click", newGame);
   document.getElementById("show-model").addEventListener("click", () => showModelView(entry, lastGuess));
   document.getElementById("mv-back").addEventListener("click", hideModelView);
   setUpModelView(rounds.palettes);
 
-  const wanted = rounds.images.find((e) => e.id === params.get("id"));
-  startRound(wanted || pickImage());
+  deck = new Deck(rounds.images);
+  // the start screen is showing; the game begins with "Play"
 }
 
-/** A random image that was not shown yet (all images again once every one was shown). */
-function pickImage() {
-  let left = rounds.images.filter((e) => !seen.has(e.id));
-  if (left.length === 0) {
-    seen = new Set(entry ? [entry.id] : []); // start over, but not with the same photo
-    left = rounds.images.filter((e) => !seen.has(e.id));
-  }
-  return left[Math.floor(Math.random() * left.length)];
+// ---------------------------------------------------------------- the game
+
+function newGame() {
+  const wanted = rounds.images.find((e) => e.id === params.get("id"));
+  game = deck.deal(results.length === 0 ? wanted : null); // ?id only for the first game
+  results = [];
+  document.getElementById("start").hidden = true;
+  document.getElementById("end").hidden = true;
+  startRound(game[0]);
+}
+
+/** After a result: the next round, or the end screen after the last one. */
+function nextRound() {
+  if (results.length < game.length) startRound(game[results.length]);
+  else showEnd();
+}
+
+function totalPoints() {
+  return results.reduce((sum, r) => sum + r.points, 0);
 }
 
 // ---------------------------------------------------------------- the round
@@ -67,7 +85,12 @@ function pickImage() {
 function startRound(next) {
   stopCounting(); // the result's animation, if it still runs
   entry = next;
-  seen.add(entry.id);
+  const round = results.length + 1;
+  document.getElementById("hud-round").textContent = `${round} / ${game.length}`;
+  document.getElementById("hud-score").textContent = totalPoints().toLocaleString("en-US");
+  const label = round === game.length ? "See the final score" : "Next round";
+  document.getElementById("next").textContent = label;
+  document.getElementById("mv-next").textContent = label;
   console.log("showing", entry.id, entry.country_name); // for us, not on screen
 
   resultBox.hidden = true;
@@ -136,6 +159,7 @@ function submit() {
     points = Math.round(geoscore(km));
   }
   lastGuess = guess;
+  results.push({ entry, km, points });
   showResult(truth, guess, km, points);
 }
 
@@ -273,3 +297,44 @@ start().catch((err) => {
   box.hidden = false;
   console.error(err);
 });
+
+// ---------------------------------------------------------------- the end screen
+
+function showEnd() {
+  stopCounting();
+  resultBox.hidden = true;
+  hideModelView();
+  const you = totalPoints();
+  const model = results.reduce((sum, r) => sum + r.entry.model_score, 0);
+  document.getElementById("end-you").textContent = you.toLocaleString("en-US");
+  document.getElementById("end-model").textContent = model.toLocaleString("en-US");
+  const verdict = document.getElementById("end-verdict");
+  verdict.className = "verdict show";
+  if (you > model) {
+    verdict.textContent = "You beat the model!";
+    verdict.classList.add("win");
+  } else if (you < model) {
+    verdict.textContent = "The model wins";
+    verdict.classList.add("lose");
+  } else {
+    verdict.textContent = "A tie!";
+    verdict.classList.add("tie");
+  }
+
+  // one table row per round: photo, place, your points and km, the model's points and km
+  const rows = results.map((r, i) => {
+    const e = r.entry;
+    const youWon = r.points > e.model_score;
+    const modelWon = e.model_score > r.points;
+    const yourKm = r.km === null ? "no pin" : formatKm(r.km);
+    return `<tr>
+      <td>${i + 1}</td>
+      <td><img src="${e.image}" alt=""></td>
+      <td class="where">${e.country_name || "?"}<small>${e.difficulty}</small></td>
+      <td class="num${youWon ? " won" : ""}"><b>${r.points.toLocaleString("en-US")}</b><small>${yourKm}</small></td>
+      <td class="num${modelWon ? " won" : ""}"><b>${e.model_score.toLocaleString("en-US")}</b><small>${formatKm(e.model_km)}</small></td>
+    </tr>`;
+  });
+  document.getElementById("end-rows").innerHTML = rows.join("");
+  document.getElementById("end").hidden = false;
+}

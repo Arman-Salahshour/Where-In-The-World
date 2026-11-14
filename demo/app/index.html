@@ -9,6 +9,14 @@
   <link rel="stylesheet" href="css/game.css">
 </head>
 <body>
+  <!-- The start screen. -->
+  <section id="start" class="start">
+    <h1 class="title">Beat the <span>Model</span></h1>
+    <p class="tagline">Can you tell where a photo was taken better than our AI?</p>
+    <p class="rules">5 photos &middot; 30 seconds each &middot; up to 5,000 points per photo</p>
+    <button id="play" class="btn btn-guess btn-play">Play</button>
+  </section>
+
   <!-- The round: the photo fills the screen, the pin map sits bottom-right. -->
   <main id="round">
     <div id="photo" class="photo">
@@ -17,6 +25,12 @@
     </div>
 
     <div id="hint" class="hint">Scroll to zoom, drag to look around</div>
+
+    <!-- round and total points, top left -->
+    <div class="hud">
+      <div><span class="hud-label">Round</span><b id="hud-round">1 / 5</b></div>
+      <div><span class="hud-label">Score</span><b id="hud-score">0</b></div>
+    </div>
 
     <!-- the 30 s timer: the bar runs out, the number counts down -->
     <div id="timer" class="timer">
@@ -53,7 +67,7 @@
       </div>
       <div class="buttons">
         <button id="show-model" class="btn btn-model">Show the model's view</button>
-        <button id="next" class="btn btn-guess btn-next">Next photo</button>
+        <button id="next" class="btn btn-guess btn-next">Next round</button>
       </div>
     </div>
   </section>
@@ -98,8 +112,27 @@
 
     <div class="mv-buttons">
       <button id="mv-back" class="btn btn-model">Back</button>
-      <button id="mv-next" class="btn btn-guess btn-next">Next photo</button>
+      <button id="mv-next" class="btn btn-guess btn-next">Next round</button>
     </div>
+  </section>
+
+  <!-- The end screen: you against the model, round by round. -->
+  <section id="end" class="end" hidden>
+    <p class="end-label">Final score</p>
+    <div class="end-duel">
+      <div class="end-side end-you"><span>You</span><b id="end-you">0</b></div>
+      <div id="end-verdict" class="verdict show"></div>
+      <div class="end-side end-model"><span>Model</span><b id="end-model">0</b></div>
+    </div>
+    <div class="table-wrap">
+      <table class="end-table">
+        <thead>
+          <tr><th>#</th><th>Photo</th><th>Where</th><th class="num">You</th><th class="num">Model</th></tr>
+        </thead>
+        <tbody id="end-rows"></tbody>
+      </table>
+    </div>
+    <button id="again" class="btn btn-guess btn-play">Play again</button>
   </section>
 
   <div id="error" class="error" hidden></div>
