@@ -23,6 +23,8 @@ from matplotlib.axes import Axes
 from matplotlib.collections import LineCollection, PathCollection
 from matplotlib.colors import LightSource, LinearSegmentedColormap, to_rgb
 from matplotlib.path import Path
+from matplotlib.patches import Ellipse
+from scipy import ndimage
 
 from g07.location import sphere, vmf
 from g07.location.viz import style
@@ -148,49 +150,115 @@ def plot_hills(
     density,
     *,
     color: str = style.DENSITY,
-    lift: float = 16.0,
-    lean: float = 0.08,
+    lift: float = 6.0,
+    lean: float = 0.03,
     gamma: float = 0.6,
-    cutoff: float = 0.03,
-    levels: int = 30,
-    alpha: float = 0.3,
+    cutoff: float = 0.04,
+    levels: int = 100,
+    foot_alpha: float = 0.5,
+    alpha: float = 0.95,
+    curve: float = 1.0,
+    foot_tint: float = 0.55,
+    top_shade: float = 0.3,
+    peak: float | None = None,
+    decades: float | None = None,
+    min_mass: float = 0.002
 ) -> Axes:
-    """A density on a regular lat/lon grid drawn as translucent hills, like Dufour et al.
+    """A density on a regular lat/lon grid drawn as hills, like Dufour et al.
 
     The hill is a stack of `levels` filled contours of the density. Each contour is shifted
     north by lift degrees times its height and away from the middle of the map by lean times its
-    longitude, so the peaks stand out and lean outwards. The layers are translucent, so the hill
-    gets darker towards its peak and the coast stays visible through it. Heights are relative to
-    the highest peak, gamma < 1 lifts weak modes and cutoff is the lowest drawn height.
+    longitude, so the peaks stand out. The colour runs from a light tint of `color` at the foot
+    (foot_tint: 0 is the colour itself, 1 is white) over `color` to a dark tone at the peak
+    (top_shade: the share of the colour that is left at the peak). The layers are nearly opaque,
+    so the gradient is the colour ramp itself, without muddy overlaps.
+
+    Height: by default the density relative to its own maximum, to the power gamma. To compare
+    several hills, pass the same `peak` (the highest density of all of them) and a number of
+    `decades`: the height is then 1 at the peak and 0 that many powers of ten below it, so sharp
+    densities become tall spikes and wide ones low hills that are still visible.
     """
     style.world_axes(ax)
-    height = np.clip(np.asarray(density, dtype=float) / np.max(density), 0, 1) ** gamma
+    density = np.asarray(density, dtype=float)
+    peak = np.max(density) if peak is None else peak
+    if decades is None:
+        height = np.clip(density / peak, 0, 1) ** gamma
+    else:
+        height = np.clip(1 + np.log10(np.maximum(density / peak, 1e-300)) / decades, 0, 1)
+        if min_mass:
+            weight = np.cos(np.radians(np.asarray(lats)))[:, None]  # a cell is smaller near the poles
+            mass = density * weight
+            labels, n = ndimage.label(height > cutoff)
+            share = ndimage.sum(mass, labels, index=np.arange(1, n + 1)) / mass.sum()
+            keep = np.isin(labels, 1 + np.flatnonzero(share >= min_mass))
+            height = np.where(keep, height, 0.0)
     contours = contourpy.contour_generator(
         np.asarray(lons), np.asarray(lats), height, fill_type=contourpy.FillType.OuterCode
     )
     base = np.array(to_rgb(color))
-    ramp = LinearSegmentedColormap.from_list("hill", [0.5 * (1 - base) + base, base, 0.4 * base])
+    ramp = LinearSegmentedColormap.from_list(
+        "hill", [foot_tint * (1 - base) + base, base, top_shade * base]
+    )
     for i, level in enumerate(np.linspace(cutoff, 1.0, levels, endpoint=False)):
         shapes, codes = contours.filled(level, 1.0 + 1e-4)  # everything above this height
         paths = [
             Path(np.column_stack([xy[:, 0] * (1 + lean * level), xy[:, 1] + lift * level]), code)
             for xy, code in zip(shapes, codes, strict=True)
         ]
-        if paths:
-            layer = PathCollection(
+        if not paths:
+            continue
+        t = (level - cutoff) / (1 - cutoff)
+        ax.add_collection(
+            PathCollection(
                 paths,
-                facecolors=[ramp((level - cutoff) / (1 - cutoff))],
+                facecolors=[ramp(t)],
                 edgecolors="none",
-                alpha=alpha,
+                alpha=foot_alpha + (alpha - foot_alpha) * t**curve,
                 zorder=2 + i * 1e-3,
             )
-            ax.add_collection(layer)
+        )
     # the coast again on top, faint: where it lies on land it changes nothing, over a hill it shows
     ax.add_collection(
         LineCollection(style.land_rings(), colors=style.COAST, linewidths=0.5, alpha=0.4, zorder=3)
     )
     return style.world_axes(ax)
 
+def plot_places(
+    ax: Axes,
+    places,
+    colors,
+    *,
+    labels=None,
+    size: tuple[float, float] = (3.6, 1.7),
+    offset: tuple[float, float] = (-17, -15),
+) -> Axes:
+    """Flat coloured discs at places (lat, lon), lying on the map, one colour per place.
+
+    size is the width and height of the disc in degrees (flat, so it looks like it lies on the
+    table). labels adds a numbered badge in the same colour, offset in points from the disc and
+    joined to it by a thin line, so it never covers the density.
+    """
+    style.world_axes(ax)
+    for k, ((lat, lon), color) in enumerate(zip(places, colors, strict=True)):
+        ax.add_patch(
+            Ellipse((lon, lat), *size, facecolor=color, edgecolor="white", linewidth=1.5, zorder=5)
+        )
+        if labels is not None:
+            ax.annotate(
+                labels[k],
+                (lon, lat),
+                xytext=offset,
+                textcoords="offset points",
+                ha="center",
+                va="center",
+                fontsize=11,
+                weight="bold",
+                color="white",
+                bbox={"boxstyle": "circle,pad=0.25", "fc": color, "ec": "white", "lw": 1.2},
+                arrowprops={"arrowstyle": "-", "color": color, "lw": 1.2, "shrinkA": 0, "shrinkB": 0},
+                zorder=6,
+            )
+    return style.world_axes(ax)
 
 def plot_contours(
     ax: Axes,
