@@ -94,17 +94,18 @@ def _sigmoid(x: float) -> float:
     return 1.0 / (1.0 + math.exp(-x))
 
 
-def kappa(t: torch.Tensor, alpha: float = -3.0, beta: float = 7.0) -> torch.Tensor:
+def kappa(t: torch.Tensor, alpha: float = -3.0, beta: float = 3.0) -> torch.Tensor:
     """Noise schedule (paper Eq. 15): 0 at the true location (t = 0), 1 at the noise (t = 1).
 
-    A skewed sigmoid, so the path spends more of its time close to the true location. There the
-    network has to learn the fine details of an image.
+    A skewed sigmoid. It changes slowly at both ends, so many training samples are almost the true
+    location or almost pure noise. beta sets the balance: with beta = 3, 19% of the samples have a
+    noise level below 0.1 and 19% above 0.9, with beta = 7 it is 12% and 48%.
     """
     low, high = _sigmoid(alpha), _sigmoid(beta)
     return (low - torch.sigmoid(alpha + t * (beta - alpha))) / (low - high)
 
 
-def kappa_rate(t: torch.Tensor, alpha: float = -3.0, beta: float = 7.0) -> torch.Tensor:
+def kappa_rate(t: torch.Tensor, alpha: float = -3.0, beta: float = 3.0) -> torch.Tensor:
     """The derivative of kappa with respect to t."""
     s = torch.sigmoid(alpha + t * (beta - alpha))
     return -(beta - alpha) * s * (1 - s) / (_sigmoid(alpha) - _sigmoid(beta))
@@ -122,7 +123,7 @@ def exp_map(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
 
 
 def path_sample(
-    x0: torch.Tensor, noise: torch.Tensor, t: torch.Tensor, alpha: float = -3.0, beta: float = 7.0
+    x0: torch.Tensor, noise: torch.Tensor, t: torch.Tensor, alpha: float = -3.0, beta: float = 3.0
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """A point on the geodesic from the true locations x0 to the noise, and its velocity.
 
@@ -237,25 +238,35 @@ def sample(
     steps: int = 16,
     guidance: float = 0.0,
     alpha: float = -3.0,
-    beta: float = 7.0,
+    beta: float = 3.0,
     generator: torch.Generator | None = None,
-) -> torch.Tensor:
+    return_path: bool = False,
+) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
     """n samples per image: unit vectors of shape (N, n, 3).
 
     Every sample starts at a uniform point on the globe and is moved to a location with `steps`
     equal steps in t, from 1 to 0. A step is a straight move along the predicted velocity, made on
     the sphere with the exponential map.
+
+    With return_path the result is (samples, path). The path has shape (N, n, steps + 1, 3) and
+    holds every sample at every step, from its noise point to its final location.
     """
     model.eval()
     device = embeddings.device
     cond = embeddings.repeat_interleave(n, dim=0)
     x = F.normalize(torch.randn(len(cond), 3, device=device, generator=generator), dim=-1)
     step = 1.0 / steps
+    path = [x]
     for i in range(steps):
         t = torch.full((len(x),), 1.0 - i * step, device=device)
         v = _velocity(model, x, kappa(t, alpha, beta), cond, guidance)
         x = exp_map(x, -step * v)
-    return x.reshape(len(embeddings), n, 3)
+        if return_path:
+            path.append(x)
+    samples = x.reshape(len(embeddings), n, 3)
+    if return_path:
+        return samples, torch.stack(path, dim=1).reshape(len(embeddings), n, steps + 1, 3)
+    return samples
 
 
 def tangent_basis(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -320,7 +331,7 @@ def log_density(
     points: torch.Tensor,
     steps: int = 64,
     alpha: float = -3.0,
-    beta: float = 7.0,
+    beta: float = 3.0,
 ) -> torch.Tensor:
     """Log density in nats per steradian of the unit vectors points (N, 3) given embeddings (N, D).
 
@@ -338,7 +349,7 @@ def sample_with_log_density(
     n: int = 8,
     steps: int = 32,
     alpha: float = -3.0,
-    beta: float = 7.0,
+    beta: float = 3.0,
     generator: torch.Generator | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """n samples per image (N, n, 3) and the log density of each sample (N, n), no guidance."""
