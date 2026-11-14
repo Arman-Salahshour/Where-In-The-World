@@ -15,3 +15,6 @@ logs/*
 
 datasets/
 
+
+# demo data, made by demo/precompute/build_data.py
+demo/data/
