@@ -1,11 +1,12 @@
-// Milestone 2: one round after another. Look at the photo, pin a guess within 30 s,
-// then see the distance, the points and a map with the right place.
+// One round after another. Look at the photo, pin a guess within 30 s, then see the map
+// with the right place, and your points and distance counting up next to the model's.
 //
 // URL options (for testing): ?id=<image id> starts with that image, ?seconds=<n> sets the timer.
 
 import { loadRounds } from "./data.js";
 import { createMap, fitWorld, makeLine, makePin, makeTruth } from "./pinmap.js";
 import { PhotoViewer } from "./photo.js";
+import { animate, pause, stopCounting } from "./countup.js";
 import { formatKm, geoscore, haversineKm, MAX_POINTS } from "./score.js";
 
 const params = new URLSearchParams(location.search);
@@ -58,6 +59,7 @@ function pickImage() {
 // ---------------------------------------------------------------- the round
 
 function startRound(next) {
+  stopCounting(); // the result's animation, if it still runs
   entry = next;
   seen.add(entry.id);
   console.log("showing", entry.id, entry.country_name); // for us, not on screen
@@ -130,14 +132,67 @@ function submit() {
 }
 
 function showResult(truth, guess, km, points) {
-  const place = entry.country_name ? ` in <b>${entry.country_name}</b>` : "";
+  const place = entry.country_name || "an unknown place";
   document.getElementById("result-text").innerHTML = guess
-    ? `Your guess was <b>${formatKm(km)}</b> from the right place${place}.`
-    : `Time is up, and there was no pin. The photo was taken${place}.`;
-  document.getElementById("result-points").textContent = points.toLocaleString("en-US");
-  document.getElementById("score-bar").style.width = `${(100 * points) / MAX_POINTS}%`;
+    ? `The photo was taken in <b>${place}</b>.`
+    : `Time is up, and there was no pin. The photo was taken in <b>${place}</b>.`;
   resultBox.hidden = false;
   drawResultMap(truth, guess); // after unhiding, so the map knows its size
+  countUp(km, points);
+}
+
+const COUNT_MS = 1300; // how long one count-up takes
+
+/** You first, then the model, then who won. Distances and points run up from 0. */
+async function countUp(km, points) {
+  const you = { points: "you-points", bar: "you-bar", km: "you-km" };
+  const model = { points: "model-points", bar: "model-bar", km: "model-km" };
+  const verdict = document.getElementById("verdict");
+  verdict.className = "verdict";
+  for (const side of [you, model]) {
+    setText(side.points, "0");
+    setBar(side.bar, 0);
+    setText(side.km, "");
+  }
+
+  if (!(await pause(400))) return; // let the map appear first
+  if (km === null) {
+    setText(you.km, "no pin");
+  } else if (!(await countSide(you, km, points))) {
+    return;
+  }
+  if (!(await pause(250))) return;
+  if (!(await countSide(model, entry.model_km, entry.model_score))) return;
+  if (!(await pause(250))) return;
+
+  if (points > entry.model_score) {
+    verdict.textContent = "You beat the model!";
+    verdict.classList.add("win");
+  } else if (points < entry.model_score) {
+    verdict.textContent = "The model wins";
+    verdict.classList.add("lose");
+  } else {
+    verdict.textContent = "A tie!";
+    verdict.classList.add("tie");
+  }
+  verdict.classList.add("show");
+}
+
+/** Count one side up from 0; false if the round was left meanwhile. */
+function countSide(side, km, points) {
+  return animate(COUNT_MS, (f) => {
+    setText(side.points, Math.round(f * points).toLocaleString("en-US"));
+    setBar(side.bar, f * points);
+    document.getElementById(side.km).innerHTML = `<b>${formatKm(f * km)}</b> away`;
+  });
+}
+
+function setText(id, text) {
+  document.getElementById(id).textContent = text;
+}
+
+function setBar(id, points) {
+  document.getElementById(id).style.width = `${(100 * points) / MAX_POINTS}%`;
 }
 
 async function drawResultMap(truth, guess) {

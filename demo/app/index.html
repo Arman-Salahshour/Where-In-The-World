@@ -35,8 +35,22 @@
     <div id="result-map" class="result-map"></div>
     <div class="result-card">
       <p id="result-text" class="result-text"></p>
-      <p class="result-points"><span id="result-points">0</span> points</p>
-      <div class="score-track"><div id="score-bar" class="score-bar"></div></div>
+      <!-- you and the model side by side; the points count up, the bars fill from 0 to 5000 -->
+      <div class="duel">
+        <div class="side side-you">
+          <div class="side-name">You</div>
+          <div class="side-points"><span id="you-points">0</span></div>
+          <div class="score-track"><div id="you-bar" class="score-bar"></div></div>
+          <div id="you-km" class="side-km"></div>
+        </div>
+        <div id="verdict" class="verdict"></div>
+        <div class="side side-model">
+          <div class="side-name">Model</div>
+          <div class="side-points"><span id="model-points">0</span></div>
+          <div class="score-track"><div id="model-bar" class="score-bar"></div></div>
+          <div id="model-km" class="side-km"></div>
+        </div>
+      </div>
       <button id="next" class="btn btn-guess btn-next">Next photo</button>
     </div>
   </section>
