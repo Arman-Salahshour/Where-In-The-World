@@ -23,7 +23,7 @@ export async function createMap(elementId) {
     crs: L.CRS.Simple,
     attributionControl: false,
     zoomControl: false,
-    zoomSnap: 0.25,
+    zoomSnap: 0, // any zoom, so the world fills the map exactly
     zoomDelta: 0.5,
     wheelPxPerZoomLevel: 90,
     maxBounds: WORLD.pad(0.05),
@@ -52,12 +52,41 @@ export function fitWorld(map) {
   map.setMaxZoom(map.getZoom() + 6);
 }
 
-/** A round yellow pin (a Leaflet marker that can be dragged). */
-export function makePin(latlng) {
+/** A yellow pin (a Leaflet marker; it can be dragged unless draggable is false). */
+export function makePin(latlng, draggable = true) {
   const icon = L.divIcon({ className: "", html: '<div class="pin"></div>', iconSize: [0, 0] });
-  return L.marker(latlng, { icon, draggable: true, keyboard: false });
+  return L.marker(latlng, { icon, draggable, interactive: draggable, keyboard: false });
 }
 
 function getCss(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/** The right place: a white dot with a green ring (not draggable). */
+export function makeTruth(latlng) {
+  const icon = L.divIcon({ className: "", html: '<div class="truth"></div>', iconSize: [0, 0] });
+  return L.marker(latlng, { icon, interactive: false, keyboard: false });
+}
+
+/**
+ * A dashed line from a to b ({lat, lon}). The map is flat, so a line that would be shorter
+ * across the date line (lon 180) is drawn as two pieces, one leaving each side of the map.
+ */
+export function makeLine(a, b) {
+  const style = { color: "#ffffff", weight: 3, dashArray: "8 8", opacity: 0.9, interactive: false };
+  let lonB = b.lon;
+  if (lonB - a.lon > 180) lonB -= 360;
+  if (lonB - a.lon < -180) lonB += 360;
+  if (lonB === b.lon) return L.polyline([[a.lat, a.lon], [b.lat, b.lon]], style);
+  // where the line meets the edge: straight-line interpolation on the flat map
+  const edge = lonB < a.lon ? -180 : 180;
+  const t = (edge - a.lon) / (lonB - a.lon);
+  const latEdge = a.lat + t * (b.lat - a.lat);
+  return L.polyline(
+    [
+      [[a.lat, a.lon], [latEdge, edge]],
+      [[latEdge, -edge], [b.lat, b.lon]],
+    ],
+    style,
+  );
 }

@@ -10,6 +10,8 @@ of the app (R = 6371.0088), so the Python and JS results can be compared.
 import json
 import math
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -84,3 +86,30 @@ def test_boxes_relative(rounds):
             assert 0 <= b["x"] <= 1 and 0 <= b["y"] <= 1 and 0 <= b["score"] <= 1
             assert b["w"] > 0 and b["h"] > 0
             assert b["x"] + b["w"] <= 1.0001 and b["y"] + b["h"] <= 1.0001
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_js_score_matches_python(rounds):
+    """Run demo/app/js/score.js under node and compare it with the Python geoscore."""
+    score_js = Path(__file__).resolve().parents[1] / "app" / "js" / "score.js"
+    pairs = [
+        [e["lat"], e["lon"], e["model_guess"]["lat"], e["model_guess"]["lon"]]
+        for e in rounds["images"]
+    ]
+    pairs += [[0, 0, 0, 0], [60, 10, -30, -170], [10, 179, 10, -179]]  # zero, far, date line
+    script = (
+        f"import {{ haversineKm, geoscore }} from {json.dumps(score_js.as_uri())};"
+        f"const pairs = {json.dumps(pairs)};"
+        "console.log(JSON.stringify(pairs.map(([a, b, c, d]) => {"
+        "  const km = haversineKm({lat: a, lon: b}, {lat: c, lon: d});"
+        "  return [km, geoscore(km)]; })));"
+    )
+    out = subprocess.run(
+        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
+    )
+    for (lat1, lon1, lat2, lon2), (km_js, score_js_val) in zip(
+        pairs, json.loads(out.stdout), strict=True
+    ):
+        km_py = haversine_km(lat1, lon1, lat2, lon2)
+        assert km_js == pytest.approx(km_py, abs=1e-6)
+        assert score_js_val == pytest.approx(float(geoscore(km_py)), abs=1e-6)

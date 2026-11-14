@@ -18,11 +18,28 @@
 
     <div id="hint" class="hint">Scroll to zoom, drag to look around</div>
 
+    <!-- the 30 s timer: the bar runs out, the number counts down -->
+    <div id="timer" class="timer">
+      <span id="timer-text" class="timer-text">30</span>
+      <div class="timer-track"><div id="timer-bar" class="timer-bar"></div></div>
+    </div>
+
     <div id="guess-panel" class="guess-panel">
       <div id="map" class="pin-map"></div>
       <button id="guess" class="btn btn-guess" disabled>Place a pin</button>
     </div>
   </main>
+
+  <!-- The result: the map with your pin, the right place and a line between them. -->
+  <section id="result" class="result" hidden>
+    <div id="result-map" class="result-map"></div>
+    <div class="result-card">
+      <p id="result-text" class="result-text"></p>
+      <p class="result-points"><span id="result-points">0</span> points</p>
+      <div class="score-track"><div id="score-bar" class="score-bar"></div></div>
+      <button id="next" class="btn btn-guess btn-next">Next photo</button>
+    </div>
+  </section>
 
   <div id="error" class="error" hidden></div>
 

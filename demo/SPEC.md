@@ -1,6 +1,6 @@
 # Demo for the poster session: "Beat the Model"
 
-A GeoGuessr-style game. The player sees a photo, pins a guess on a map within 60 s, and is compared
+A GeoGuessr-style game. The player sees a photo, pins a guess on a map within 30 s, and is compared
 with our flow matching model (the flagship, trained on 4M images). 5 rounds per game.
 The look should be close to GeoGuessr (dark blue/purple background, big round buttons, green
 "Guess" button, score count-up with a bar), but with its own name and no GeoGuessr logo or text.
@@ -22,7 +22,7 @@ The look should be close to GeoGuessr (dark blue/purple background, big round bu
   when it is used up. Try to have at least one hard image per game (see `difficulty` in the data).
 - Round: photo fills the screen (zoom with the mouse wheel, drag to pan). Bottom-right: a small
   map that grows on hover and on click. Click sets one pin, moving it is allowed. Button "Guess"
-  is active when a pin exists. A 60 s timer is at the top. At timeout the pin is submitted,
+  is active when a pin exists. A 30 s timer is at the top. At timeout the pin is submitted,
   without a pin the round scores 0.
 - Score: `5000 * exp(-d / 1492.7)`, distance `d` in km (haversine, R = 6371.0088). The same formula
   is in `src/g07/metrics.py` (`geoscore`). The JS and Python results must agree.

@@ -11,6 +11,8 @@
   --green: #6cb928;       /* the "Guess" button */
   --green-dark: #4f8d1a;
   --pin: #ffcf3f;
+  --truth: #ffffff;       /* the right place on the result map */
+  --red: #ff5a5f;         /* the last 10 seconds */
   --radius: 999px;
   font-size: clamp(16px, 1.4vw, 26px);
 }
@@ -89,7 +91,7 @@ html, body {
 
 .pin-map {
   width: 100%;
-  aspect-ratio: 2;               /* close to the 2.5:1 world, so little empty sea */
+  aspect-ratio: 360 / 145;       /* the world without Antarctica: no empty sea strips */
   border-radius: 1rem;
   border: 3px solid rgba(255, 255, 255, 0.85);
   background: var(--sea);
@@ -110,6 +112,105 @@ html, body {
   background: var(--pin);
   border: 3px solid #fff;
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------------- the timer ---------------- */
+
+.timer {
+  position: fixed;
+  top: 1.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.5rem 1.2rem 0.5rem 0.9rem;
+  border-radius: var(--radius);
+  background: rgba(15, 20, 53, 0.8);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  z-index: 10;
+  pointer-events: none;
+}
+.timer-text {
+  min-width: 2.2ch;
+  font-size: 1.6rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.timer-track {
+  width: 14rem;
+  height: 0.6rem;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+.timer-bar {
+  height: 100%;
+  width: 100%;
+  border-radius: var(--radius);
+  background: linear-gradient(90deg, #8b5cf6, #4fd1c5);
+  transform-origin: left;
+}
+.timer.hurry .timer-text { color: var(--red); }
+.timer.hurry .timer-bar { background: var(--red); }
+
+/* ---------------- the result ---------------- */
+
+.result {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(160deg, var(--bg-top), var(--bg-bottom));
+  z-index: 20;
+}
+.result-map {
+  flex: 1;
+  background: var(--sea);
+}
+.result-map.leaflet-container { background: var(--sea); font: inherit; }
+
+.result-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 1.4rem 2rem 2rem;
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.4);
+}
+.result-text { margin: 0; font-size: 1.2rem; color: var(--muted); }
+.result-text b { color: var(--text); }
+.result-points {
+  margin: 0;
+  font-size: 2.4rem;
+  font-weight: 800;
+  color: var(--pin);
+}
+.score-track {
+  width: min(40rem, 80vw);
+  height: 1rem;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.score-bar {
+  height: 100%;
+  width: 0;
+  border-radius: var(--radius);
+  background: linear-gradient(90deg, #ffcf3f, #6cb928);
+}
+.btn-next { margin-top: 0.6rem; font-size: 1.1rem; padding: 1rem 3rem; }
+
+/* the right place: a white dot with a dark ring */
+.truth {
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  background: var(--truth);
+  border: 5px solid #1f9f5a;
+  box-shadow: 0 0 0 3px #fff, 0 3px 10px rgba(0, 0, 0, 0.5);
 }
 
 /* ---------------- buttons ---------------- */
