@@ -58,6 +58,8 @@ export async function showModelView(thisEntry, yourGuess) {
 
   if (!map) {
     map = await createMap("mv-map");
+    // the hills get their own layer: above the countries (400), below the markers (600)
+    map.createPane("hills").style.zIndex = 450;
     layers = L.layerGroup().addTo(map);
     window.__mvMap = map; // for the automatic browser test
   }
@@ -86,7 +88,7 @@ function drawMap() {
   map.setMaxZoom(map.getMinZoom() + 8); // the close-up of a small country needs more zoom
   layers.clearLayers();
   // a little see-through, so the countries below the hills still show
-  L.imageOverlay(picture.path, bounds, { interactive: false, opacity: 0.8 }).addTo(layers);
+  L.imageOverlay(picture.path, bounds, { pane: "hills", interactive: false, opacity: 0.8 }).addTo(layers);
   document.getElementById("mv-map").classList.toggle("world", hills === "world");
   makeTruth([entry.lat, entry.lon]).addTo(layers);
   modelMark([entry.model_guess.lat, entry.model_guess.lon]).addTo(layers);

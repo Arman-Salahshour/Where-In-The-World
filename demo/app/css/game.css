@@ -608,3 +608,5 @@ html, body {
   transition: opacity 0.2s ease;
 }
 .reset-btn:hover { opacity: 0.6; }
+/* in the model's view the speaker button would cover the switches: hide it there */
+.model-view:not([hidden]) ~ .sound-btn { display: none; }
