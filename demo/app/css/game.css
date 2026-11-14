@@ -1,4 +1,4 @@
-/* Beat the Model: dark blue / purple, big round buttons, large text (read from 1 m). */
+/* Beat the Flow: dark blue / purple, big round buttons, large text (read from 1 m). */
 
 :root {
   --bg-top: #0f1435;
@@ -64,7 +64,7 @@ html, body {
 
 .hint {
   position: fixed;
-  left: 1.2rem;
+  left: 3rem;                    /* room for the reset button in the corner */
   bottom: 1.2rem;
   padding: 0.5rem 1rem;
   border-radius: var(--radius);
@@ -561,3 +561,50 @@ html, body {
 .end-table td.won b { color: var(--green); }
 .end-table img { display: block; width: 2.3rem; height: 2.3rem; border-radius: 0.5rem; object-fit: cover; }
 .end-table .where small { display: block; color: var(--muted); font-size: 0.8rem; }
+
+/* ---------------- sound button ---------------- */
+
+.sound-btn {
+  position: fixed;
+  top: 1.2rem;
+  right: 1.2rem;
+  width: 3rem;
+  height: 3rem;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(15, 20, 53, 0.8);
+  color: var(--text);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  z-index: 50;
+}
+.sound-btn svg { width: 1.6rem; height: 1.6rem; }
+.sound-btn { border: 2px solid rgba(255, 255, 255, 0.25); }
+.sound-btn .slash { display: none; }
+.sound-btn.off { color: var(--muted); }
+.sound-btn.off .waves { display: none; }
+.sound-btn.off .slash { display: inline; }
+
+/* ---------------- reset button: hard to see, bottom-left corner ---------------- */
+
+.reset-btn {
+  position: fixed;
+  left: 0.4rem;
+  bottom: 0.4rem;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  font-size: 1.2rem;
+  line-height: 1;
+  opacity: 0.15;
+  cursor: pointer;
+  z-index: 50;
+  transition: opacity 0.2s ease;
+}
+.reset-btn:hover { opacity: 0.6; }

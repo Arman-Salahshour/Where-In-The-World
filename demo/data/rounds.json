@@ -1,0 +1,1741 @@
+{
+ "version": 1,
+ "extent": [
+  -180.0,
+  180.0,
+  -58.0,
+  92.0
+ ],
+ "hills_px": [
+  2400,
+  1000
+ ],
+ "palettes": {
+  "sunset": [
+   "#ffe29a",
+   "#ff9a5a",
+   "#f2545b",
+   "#a4245f"
+  ],
+  "aurora": [
+   "#c6ffdd",
+   "#4fd1c5",
+   "#2b8bd6",
+   "#4b3fb6"
+  ],
+  "flamingo": [
+   "#ffd6ec",
+   "#ff7eb6",
+   "#d63c97",
+   "#7a2a8c"
+  ],
+  "citrus": [
+   "#fbffb0",
+   "#c8f169",
+   "#4cc38a",
+   "#137a7f"
+  ],
+  "amber": [
+   "#fff1c1",
+   "#ffc24b",
+   "#f5822a",
+   "#b3401e"
+  ],
+  "lagoon": [
+   "#d4fbff",
+   "#5ee0f0",
+   "#1f9fd8",
+   "#1f4fa8"
+  ],
+  "orchid": [
+   "#efe0ff",
+   "#c39bff",
+   "#8b5cf6",
+   "#5121a8"
+  ]
+ },
+ "images": [
+  {
+   "id": "681493595952560",
+   "image": "images/681493595952560.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 68.152084,
+   "lon": 14.200624,
+   "country": "NO",
+   "country_name": "Norway",
+   "region": "Europe",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 65.12554012985672,
+    "lon": 10.142707961412874
+   },
+   "model_km": 380.961,
+   "model_score": 3874,
+   "palette": "sunset",
+   "hills": {
+    "path": "hills/681493595952560.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/681493595952560.png",
+    "extent": [
+     -29.3,
+     52.3,
+     51.4,
+     85.4
+    ]
+   },
+   "heat": "heat/681493595952560.png",
+   "boxes": [
+    {
+     "x": 0.3972,
+     "y": 0.3703,
+     "w": 0.0679,
+     "h": 0.2244,
+     "label": "pole",
+     "score": 0.366
+    },
+    {
+     "x": 0.1004,
+     "y": 0.82,
+     "w": 0.1699,
+     "h": 0.1799,
+     "label": "road_marking",
+     "score": 0.385
+    },
+    {
+     "x": 0.7174,
+     "y": 0.7184,
+     "w": 0.0522,
+     "h": 0.0199,
+     "label": "license_plate",
+     "score": 0.424
+    }
+   ]
+  },
+  {
+   "id": "476322813419625",
+   "image": "images/476322813419625.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 17.628517,
+   "lon": -63.231308,
+   "country": "BQ",
+   "country_name": "Caribbean Netherlands",
+   "region": "North America",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 14.856818669025763,
+    "lon": -62.07813538783546
+   },
+   "model_km": 331.872,
+   "model_score": 4003,
+   "palette": "aurora",
+   "hills": {
+    "path": "hills/476322813419625.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/476322813419625.png",
+    "extent": [
+     -87.25,
+     -37.25,
+     7.3559,
+     28.1893
+    ]
+   },
+   "heat": "heat/476322813419625.png",
+   "boxes": [
+    {
+     "x": 0.7193,
+     "y": 0.3104,
+     "w": 0.0536,
+     "h": 0.2109,
+     "label": "pole",
+     "score": 0.563
+    }
+   ]
+  },
+  {
+   "id": "481162956456338",
+   "image": "images/481162956456338.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": -13.390544,
+   "lon": 48.20586,
+   "country": "MG",
+   "country_name": "Madagascar",
+   "region": "Africa",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": -9.773185469746453,
+    "lon": 47.24858462090323
+   },
+   "model_km": 415.524,
+   "model_score": 3785,
+   "palette": "flamingo",
+   "hills": {
+    "path": "hills/481162956456338.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/481162956456338.png",
+    "extent": [
+     6.2,
+     87.8,
+     -23.1,
+     10.9
+    ]
+   },
+   "heat": "heat/481162956456338.png",
+   "boxes": [
+    {
+     "x": 0.8153,
+     "y": 0.4655,
+     "w": 0.1219,
+     "h": 0.0645,
+     "label": "car_meta",
+     "score": 0.39
+    }
+   ]
+  },
+  {
+   "id": "5713784301970317",
+   "image": "images/5713784301970317.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 38.046738,
+   "lon": 13.141233,
+   "country": "IT",
+   "country_name": "Italy",
+   "region": "Europe",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 37.140725610552344,
+    "lon": 13.958667094433464
+   },
+   "model_km": 123.839,
+   "model_score": 4602,
+   "palette": "citrus",
+   "hills": {
+    "path": "hills/5713784301970317.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/5713784301970317.png",
+    "extent": [
+     -11.0,
+     39.0,
+     29.1667,
+     50.0
+    ]
+   },
+   "heat": "heat/5713784301970317.png",
+   "boxes": [
+    {
+     "x": 0.6696,
+     "y": 0.6529,
+     "w": 0.0627,
+     "h": 0.0617,
+     "label": "sign",
+     "score": 0.377
+    },
+    {
+     "x": 0.4219,
+     "y": 0.2384,
+     "w": 0.3115,
+     "h": 0.6866,
+     "label": "pole",
+     "score": 0.455
+    },
+    {
+     "x": 0.5736,
+     "y": 0.816,
+     "w": 0.1283,
+     "h": 0.0695,
+     "label": "car_meta",
+     "score": 0.392
+    }
+   ]
+  },
+  {
+   "id": "301989681384625",
+   "image": "images/301989681384625.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": -18.744503,
+   "lon": 47.341587,
+   "country": "MG",
+   "country_name": "Madagascar",
+   "region": "Africa",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": -18.90789157683914,
+    "lon": 48.01492896895645
+   },
+   "model_km": 73.159,
+   "model_score": 4761,
+   "palette": "amber",
+   "hills": {
+    "path": "hills/301989681384625.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/301989681384625.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -78.25,
+     71.75
+    ]
+   },
+   "heat": "heat/301989681384625.png",
+   "boxes": [
+    {
+     "x": 0.7531,
+     "y": 0.2791,
+     "w": 0.028,
+     "h": 0.2559,
+     "label": "pole",
+     "score": 0.44
+    },
+    {
+     "x": 0.092,
+     "y": 0.4404,
+     "w": 0.0336,
+     "h": 0.0256,
+     "label": "sign",
+     "score": 0.374
+    }
+   ]
+  },
+  {
+   "id": "820255852248922",
+   "image": "images/820255852248922.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 38.501076,
+   "lon": 42.281944,
+   "country": "TR",
+   "country_name": "Turkey",
+   "region": "Europe",
+   "difficulty": "hard",
+   "model_guess": {
+    "lat": 39.294201157871186,
+    "lon": 35.01171173972256
+   },
+   "model_km": 635.135,
+   "model_score": 3267,
+   "palette": "lagoon",
+   "hills": {
+    "path": "hills/820255852248922.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/820255852248922.png",
+    "extent": [
+     6.5,
+     64.5,
+     29.8333,
+     54.0
+    ]
+   },
+   "heat": "heat/820255852248922.png",
+   "boxes": []
+  },
+  {
+   "id": "804695020478237",
+   "image": "images/804695020478237.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 53.859295,
+   "lon": -2.1627152,
+   "country": "GB",
+   "country_name": "United Kingdom",
+   "region": "Europe",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": 54.24366955755789,
+    "lon": -1.9537737865628824
+   },
+   "model_km": 44.864,
+   "model_score": 4852,
+   "palette": "orchid",
+   "hills": {
+    "path": "hills/804695020478237.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/804695020478237.png",
+    "extent": [
+     -26.75,
+     23.25,
+     45.9167,
+     66.75
+    ]
+   },
+   "heat": "heat/804695020478237.png",
+   "boxes": [
+    {
+     "x": 0.4005,
+     "y": 0.1428,
+     "w": 0.118,
+     "h": 0.3658,
+     "label": "pole",
+     "score": 0.399
+    },
+    {
+     "x": 0.1015,
+     "y": 0.0372,
+     "w": 0.0628,
+     "h": 0.1067,
+     "label": "pole",
+     "score": 0.406
+    },
+    {
+     "x": 0.9528,
+     "y": 0.4925,
+     "w": 0.0306,
+     "h": 0.019,
+     "label": "license_plate",
+     "score": 0.355
+    }
+   ]
+  },
+  {
+   "id": "500742577955414",
+   "image": "images/500742577955414.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": -11.013672,
+   "lon": -37.207207,
+   "country": "BR",
+   "country_name": "Brazil",
+   "region": "South America",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": -10.52867003365042,
+    "lon": -37.663422781086176
+   },
+   "model_km": 73.43,
+   "model_score": 4760,
+   "palette": "sunset",
+   "hills": {
+    "path": "hills/500742577955414.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/500742577955414.png",
+    "extent": [
+     -74.75,
+     -2.75,
+     -23.0,
+     7.0
+    ]
+   },
+   "heat": "heat/500742577955414.png",
+   "boxes": [
+    {
+     "x": 0.2419,
+     "y": 0.1893,
+     "w": 0.0489,
+     "h": 0.4289,
+     "label": "pole",
+     "score": 0.49
+    }
+   ]
+  },
+  {
+   "id": "745085966161505",
+   "image": "images/745085966161505.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": -20.296722,
+   "lon": 44.296883,
+   "country": "MG",
+   "country_name": "Madagascar",
+   "region": "Africa",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": -18.117115687526827,
+    "lon": 47.52304661129303
+   },
+   "model_km": 416.508,
+   "model_score": 3783,
+   "palette": "aurora",
+   "hills": {
+    "path": "hills/745085966161505.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/745085966161505.png",
+    "extent": [
+     21.7734,
+     71.7734,
+     -26.6067,
+     -5.7734
+    ]
+   },
+   "heat": "heat/745085966161505.png",
+   "boxes": [
+    {
+     "x": 0.4521,
+     "y": 0.0742,
+     "w": 0.0488,
+     "h": 0.4675,
+     "label": "pole",
+     "score": 0.413
+    }
+   ]
+  },
+  {
+   "id": "757738851602717",
+   "image": "images/757738851602717.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 21.53968,
+   "lon": -77.26504,
+   "country": "CU",
+   "country_name": "Cuba",
+   "region": "North America",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": 21.363812771150574,
+    "lon": -78.13504371999221
+   },
+   "model_km": 92.138,
+   "model_score": 4701,
+   "palette": "flamingo",
+   "hills": {
+    "path": "hills/757738851602717.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/757738851602717.png",
+    "extent": [
+     -103.25,
+     -53.25,
+     12.9167,
+     33.75
+    ]
+   },
+   "heat": "heat/757738851602717.png",
+   "boxes": [
+    {
+     "x": 0.9455,
+     "y": 0.3435,
+     "w": 0.0363,
+     "h": 0.1349,
+     "label": "pole",
+     "score": 0.354
+    }
+   ]
+  },
+  {
+   "id": "1789014397944119",
+   "image": "images/1789014397944119.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": -37.170277,
+   "lon": 141.58972,
+   "country": "AU",
+   "country_name": "Australia",
+   "region": "Oceania",
+   "difficulty": "hard",
+   "model_guess": {
+    "lat": -30.317188081687494,
+    "lon": 151.24839751133408
+   },
+   "model_km": 1172.791,
+   "model_score": 2279,
+   "palette": "citrus",
+   "hills": {
+    "path": "hills/1789014397944119.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/1789014397944119.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -90.0,
+     60.0
+    ]
+   },
+   "heat": "heat/1789014397944119.png",
+   "boxes": []
+  },
+  {
+   "id": "931597617655686",
+   "image": "images/931597617655686.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 12.41354,
+   "lon": -1.5293916,
+   "country": "BF",
+   "country_name": "Burkina Faso",
+   "region": "Africa",
+   "difficulty": "hard",
+   "model_guess": {
+    "lat": 14.785941818417601,
+    "lon": -15.808685715369824
+   },
+   "model_km": 1565.306,
+   "model_score": 1752,
+   "palette": "amber",
+   "hills": {
+    "path": "hills/931597617655686.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/931597617655686.png",
+    "extent": [
+     -47.15,
+     29.65,
+     -1.05,
+     30.95
+    ]
+   },
+   "heat": "heat/931597617655686.png",
+   "boxes": [
+    {
+     "x": 0.2509,
+     "y": 0.2298,
+     "w": 0.0373,
+     "h": 0.5136,
+     "label": "pole",
+     "score": 0.353
+    },
+    {
+     "x": 0.7175,
+     "y": 0.5493,
+     "w": 0.1147,
+     "h": 0.1534,
+     "label": "car_meta",
+     "score": 0.358
+    }
+   ]
+  },
+  {
+   "id": "1160706641112396",
+   "image": "images/1160706641112396.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 34.16383,
+   "lon": 77.587074,
+   "country": "IN",
+   "country_name": "India",
+   "region": "Asia",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 33.09168138651705,
+    "lon": 76.12659198256603
+   },
+   "model_km": 180.267,
+   "model_score": 4431,
+   "palette": "lagoon",
+   "hills": {
+    "path": "hills/1160706641112396.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/1160706641112396.png",
+    "extent": [
+     51.25,
+     101.25,
+     24.6667,
+     45.5
+    ]
+   },
+   "heat": "heat/1160706641112396.png",
+   "boxes": [
+    {
+     "x": 0.5437,
+     "y": 0.2547,
+     "w": 0.033,
+     "h": 0.344,
+     "label": "pole",
+     "score": 0.414
+    },
+    {
+     "x": 0.5348,
+     "y": 0.381,
+     "w": 0.0607,
+     "h": 0.029,
+     "label": "sign",
+     "score": 0.492
+    }
+   ]
+  },
+  {
+   "id": "164095439050762",
+   "image": "images/164095439050762.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 35.828682,
+   "lon": 14.471313,
+   "country": "MT",
+   "country_name": "Malta",
+   "region": "Europe",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": 36.05646949131509,
+    "lon": 14.817871117301902
+   },
+   "model_km": 40.186,
+   "model_score": 4867,
+   "palette": "orchid",
+   "hills": {
+    "path": "hills/164095439050762.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/164095439050762.png",
+    "extent": [
+     -10.0,
+     40.0,
+     27.6667,
+     48.5
+    ]
+   },
+   "heat": "heat/164095439050762.png",
+   "boxes": [
+    {
+     "x": 0.4057,
+     "y": 0.2688,
+     "w": 0.0552,
+     "h": 0.2496,
+     "label": "pole",
+     "score": 0.352
+    }
+   ]
+  },
+  {
+   "id": "203281661635576",
+   "image": "images/203281661635576.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": -15.295232,
+   "lon": 145.10791,
+   "country": "AU",
+   "country_name": "Australia",
+   "region": "Oceania",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": -17.241792186013395,
+    "lon": 145.34579247164558
+   },
+   "model_km": 217.932,
+   "model_score": 4321,
+   "palette": "sunset",
+   "hills": {
+    "path": "hills/203281661635576.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/203281661635576.png",
+    "extent": [
+     120.25,
+     170.25,
+     -25.1059,
+     -4.2726
+    ]
+   },
+   "heat": "heat/203281661635576.png",
+   "boxes": [
+    {
+     "x": 0.0001,
+     "y": 0.8875,
+     "w": 0.9999,
+     "h": 0.1123,
+     "label": "car_meta",
+     "score": 0.547
+    }
+   ]
+  },
+  {
+   "id": "168923491794936",
+   "image": "images/168923491794936.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 39.000782,
+   "lon": -9.114653,
+   "country": "PT",
+   "country_name": "Portugal",
+   "region": "Europe",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": 39.26050043240592,
+    "lon": -8.609148830909573
+   },
+   "model_km": 52.299,
+   "model_score": 4828,
+   "palette": "aurora",
+   "hills": {
+    "path": "hills/168923491794936.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/168923491794936.png",
+    "extent": [
+     -33.75,
+     16.25,
+     30.9167,
+     51.75
+    ]
+   },
+   "heat": "heat/168923491794936.png",
+   "boxes": [
+    {
+     "x": 0.2891,
+     "y": 0.8554,
+     "w": 0.5038,
+     "h": 0.1443,
+     "label": "road_marking",
+     "score": 0.451
+    },
+    {
+     "x": 0.2099,
+     "y": 0.6153,
+     "w": 0.0422,
+     "h": 0.0169,
+     "label": "sign",
+     "score": 0.398
+    },
+    {
+     "x": 0.2641,
+     "y": 0.1839,
+     "w": 0.1105,
+     "h": 0.6013,
+     "label": "pole",
+     "score": 0.356
+    },
+    {
+     "x": 0.3229,
+     "y": 0.1849,
+     "w": 0.0466,
+     "h": 0.5998,
+     "label": "pole",
+     "score": 0.357
+    }
+   ]
+  },
+  {
+   "id": "2922758874647552",
+   "image": "images/2922758874647552.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 18.81815,
+   "lon": 95.22084,
+   "country": "MM",
+   "country_name": "Myanmar",
+   "region": "Asia",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": 19.097259015656256,
+    "lon": 95.94298012361759
+   },
+   "model_km": 82.04,
+   "model_score": 4733,
+   "palette": "flamingo",
+   "hills": {
+    "path": "hills/2922758874647552.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/2922758874647552.png",
+    "extent": [
+     71.0,
+     121.0,
+     10.6667,
+     31.5
+    ]
+   },
+   "heat": "heat/2922758874647552.png",
+   "boxes": []
+  },
+  {
+   "id": "489528185623429",
+   "image": "images/489528185623429.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 65.56855,
+   "lon": -24.135674,
+   "country": "IS",
+   "country_name": "Iceland",
+   "region": "Asia",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": 65.59422954085557,
+    "lon": -23.75820983844374
+   },
+   "model_km": 17.585,
+   "model_score": 4941,
+   "palette": "citrus",
+   "hills": {
+    "path": "hills/489528185623429.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/489528185623429.png",
+    "extent": [
+     -48.75,
+     1.25,
+     57.1667,
+     78.0
+    ]
+   },
+   "heat": "heat/489528185623429.png",
+   "boxes": [
+    {
+     "x": 0.3901,
+     "y": 0.9171,
+     "w": 0.0196,
+     "h": 0.0322,
+     "label": "pole",
+     "score": 0.384
+    }
+   ]
+  },
+  {
+   "id": "909470259628827",
+   "image": "images/909470259628827.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": -22.917288,
+   "lon": -68.238014,
+   "country": "CL",
+   "country_name": "Chile",
+   "region": "South America",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": -21.849060879394496,
+    "lon": -68.15212736142036
+   },
+   "model_km": 119.109,
+   "model_score": 4617,
+   "palette": "amber",
+   "hills": {
+    "path": "hills/909470259628827.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/909470259628827.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -60.0,
+     90.0
+    ]
+   },
+   "heat": "heat/909470259628827.png",
+   "boxes": [
+    {
+     "x": 0.3719,
+     "y": 0.7198,
+     "w": 0.0417,
+     "h": 0.1058,
+     "label": "pole",
+     "score": 0.356
+    },
+    {
+     "x": 0.0,
+     "y": 0.9385,
+     "w": 0.9999,
+     "h": 0.0548,
+     "label": "road_marking",
+     "score": 0.413
+    }
+   ]
+  },
+  {
+   "id": "787830978604280",
+   "image": "images/787830978604280.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 30.292213,
+   "lon": 57.084038,
+   "country": "IR",
+   "country_name": "Iran",
+   "region": "Asia",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 33.62918873524941,
+    "lon": 54.5019294202976
+   },
+   "model_km": 443.825,
+   "model_score": 3714,
+   "palette": "lagoon",
+   "hills": {
+    "path": "hills/787830978604280.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/787830978604280.png",
+    "extent": [
+     8.6,
+     109.4,
+     13.7,
+     55.7
+    ]
+   },
+   "heat": "heat/787830978604280.png",
+   "boxes": []
+  },
+  {
+   "id": "813872259242986",
+   "image": "images/813872259242986.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 69.85471,
+   "lon": 19.63698,
+   "country": "NO",
+   "country_name": "Norway",
+   "region": "Europe",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 69.30606164226789,
+    "lon": 17.179837315955083
+   },
+   "model_km": 113.163,
+   "model_score": 4635,
+   "palette": "orchid",
+   "hills": {
+    "path": "hills/813872259242986.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/813872259242986.png",
+    "extent": [
+     -35.0,
+     61.0,
+     49.25,
+     89.25
+    ]
+   },
+   "heat": "heat/813872259242986.png",
+   "boxes": [
+    {
+     "x": 0.4297,
+     "y": 0.5468,
+     "w": 0.089,
+     "h": 0.2894,
+     "label": "pole",
+     "score": 0.383
+    },
+    {
+     "x": 0.4308,
+     "y": 0.5585,
+     "w": 0.0314,
+     "h": 0.2793,
+     "label": "pole",
+     "score": 0.404
+    }
+   ]
+  },
+  {
+   "id": "611327673597158",
+   "image": "images/611327673597158.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 50.897385,
+   "lon": -101.898895,
+   "country": "CA",
+   "country_name": "Canada",
+   "region": "North America",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 52.183394079631505,
+    "lon": -104.36533397206586
+   },
+   "model_km": 222.565,
+   "model_score": 4307,
+   "palette": "sunset",
+   "hills": {
+    "path": "hills/611327673597158.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/611327673597158.png",
+    "extent": [
+     -168.25,
+     -36.25,
+     30.5,
+     85.5
+    ]
+   },
+   "heat": "heat/611327673597158.png",
+   "boxes": [
+    {
+     "x": 0.1749,
+     "y": 0.0,
+     "w": 0.6985,
+     "h": 0.6672,
+     "label": "license_plate",
+     "score": 0.636
+    }
+   ]
+  },
+  {
+   "id": "1030577510951763",
+   "image": "images/1030577510951763.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 53.066982,
+   "lon": -121.51681,
+   "country": "CA",
+   "country_name": "Canada",
+   "region": "North America",
+   "difficulty": "hard",
+   "model_guess": {
+    "lat": 40.08487314741269,
+    "lon": -108.8499077010387
+   },
+   "model_km": 1732.545,
+   "model_score": 1566,
+   "palette": "aurora",
+   "hills": {
+    "path": "hills/1030577510951763.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/1030577510951763.png",
+    "extent": [
+     -180.0,
+     50.4,
+     -6.0,
+     90.0
+    ]
+   },
+   "heat": "heat/1030577510951763.png",
+   "boxes": []
+  },
+  {
+   "id": "510291830352713",
+   "image": "images/510291830352713.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": -28.57214,
+   "lon": 150.75383,
+   "country": "AU",
+   "country_name": "Australia",
+   "region": "Oceania",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": -28.824919201370736,
+    "lon": 150.65273656826093
+   },
+   "model_km": 29.787,
+   "model_score": 4901,
+   "palette": "flamingo",
+   "hills": {
+    "path": "hills/510291830352713.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/510291830352713.png",
+    "extent": [
+     125.75,
+     175.75,
+     -36.3333,
+     -15.5
+    ]
+   },
+   "heat": "heat/510291830352713.png",
+   "boxes": [
+    {
+     "x": 0.4184,
+     "y": 0.4048,
+     "w": 0.0187,
+     "h": 0.1005,
+     "label": "pole",
+     "score": 0.361
+    }
+   ]
+  },
+  {
+   "id": "461244948314040",
+   "image": "images/461244948314040.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 43.291477,
+   "lon": 41.631397,
+   "country": "RU",
+   "country_name": "Russia",
+   "region": "Europe",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": 43.49594824881282,
+    "lon": 41.973133355450976
+   },
+   "model_km": 35.768,
+   "model_score": 4882,
+   "palette": "citrus",
+   "hills": {
+    "path": "hills/461244948314040.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/461244948314040.png",
+    "extent": [
+     17.0,
+     67.0,
+     35.1667,
+     56.0
+    ]
+   },
+   "heat": "heat/461244948314040.png",
+   "boxes": [
+    {
+     "x": 0.587,
+     "y": 0.0,
+     "w": 0.1216,
+     "h": 0.8431,
+     "label": "pole",
+     "score": 0.479
+    }
+   ]
+  },
+  {
+   "id": "470118224197296",
+   "image": "images/470118224197296.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 36.375843,
+   "lon": 25.432484,
+   "country": "GR",
+   "country_name": "Greece",
+   "region": "Europe",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 37.92388003327097,
+    "lon": 24.282219721283237
+   },
+   "model_km": 200.054,
+   "model_score": 4373,
+   "palette": "amber",
+   "hills": {
+    "path": "hills/470118224197296.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/470118224197296.png",
+    "extent": [
+     -6.25,
+     45.75,
+     29.8333,
+     51.5
+    ]
+   },
+   "heat": "heat/470118224197296.png",
+   "boxes": [
+    {
+     "x": 0.4716,
+     "y": 0.321,
+     "w": 0.0225,
+     "h": 0.1246,
+     "label": "pole",
+     "score": 0.419
+    },
+    {
+     "x": 0.4606,
+     "y": 0.3125,
+     "w": 0.0451,
+     "h": 0.1384,
+     "label": "pole",
+     "score": 0.401
+    }
+   ]
+  },
+  {
+   "id": "1122477814917800",
+   "image": "images/1122477814917800.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 34.26272,
+   "lon": 108.93891,
+   "country": "CN",
+   "country_name": "China",
+   "region": "Asia",
+   "difficulty": "hard",
+   "model_guess": {
+    "lat": 32.471901219190855,
+    "lon": 115.24160234529796
+   },
+   "model_km": 618.115,
+   "model_score": 3305,
+   "palette": "lagoon",
+   "hills": {
+    "path": "hills/1122477814917800.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/1122477814917800.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -60.0,
+     90.0
+    ]
+   },
+   "heat": "heat/1122477814917800.png",
+   "boxes": [
+    {
+     "x": 0.4982,
+     "y": 0.8869,
+     "w": 0.5002,
+     "h": 0.1129,
+     "label": "road_marking",
+     "score": 0.38
+    },
+    {
+     "x": 0.6066,
+     "y": 0.0,
+     "w": 0.0476,
+     "h": 0.7673,
+     "label": "pole",
+     "score": 0.356
+    }
+   ]
+  },
+  {
+   "id": "771599460194705",
+   "image": "images/771599460194705.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 5.6693926,
+   "lon": 36.64081,
+   "country": "ET",
+   "country_name": "Ethiopia",
+   "region": "Africa",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": 5.613826392414815,
+    "lon": 36.758677513999444
+   },
+   "model_km": 14.432,
+   "model_score": 4952,
+   "palette": "orchid",
+   "hills": {
+    "path": "hills/771599460194705.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/771599460194705.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -60.0,
+     90.0
+    ]
+   },
+   "heat": "heat/771599460194705.png",
+   "boxes": [
+    {
+     "x": 0.5232,
+     "y": 0.5923,
+     "w": 0.1934,
+     "h": 0.0498,
+     "label": "car_meta",
+     "score": 0.395
+    }
+   ]
+  },
+  {
+   "id": "657058575251446",
+   "image": "images/657058575251446.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 45.763535,
+   "lon": 9.25114,
+   "country": "IT",
+   "country_name": "Italy",
+   "region": "Europe",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 44.247393591661144,
+    "lon": 11.447555541778726
+   },
+   "model_km": 241.312,
+   "model_score": 4254,
+   "palette": "sunset",
+   "hills": {
+    "path": "hills/657058575251446.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/657058575251446.png",
+    "extent": [
+     -13.7494,
+     36.2506,
+     36.1734,
+     57.0068
+    ]
+   },
+   "heat": "heat/657058575251446.png",
+   "boxes": [
+    {
+     "x": 0.3339,
+     "y": 0.4462,
+     "w": 0.1893,
+     "h": 0.116,
+     "label": "car_meta",
+     "score": 0.597
+    },
+    {
+     "x": 0.5538,
+     "y": 0.8554,
+     "w": 0.4462,
+     "h": 0.0804,
+     "label": "sign",
+     "score": 0.432
+    }
+   ]
+  },
+  {
+   "id": "297256335194371",
+   "image": "images/297256335194371.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": -7.5364623,
+   "lon": 110.64936,
+   "country": "ID",
+   "country_name": "Indonesia",
+   "region": "Asia",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": -7.765164110406791,
+    "lon": 110.90212788565613
+   },
+   "model_km": 37.719,
+   "model_score": 4875,
+   "palette": "aurora",
+   "hills": {
+    "path": "hills/297256335194371.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/297256335194371.png",
+    "extent": [
+     84.5,
+     134.5,
+     -14.8333,
+     6.0
+    ]
+   },
+   "heat": "heat/297256335194371.png",
+   "boxes": []
+  },
+  {
+   "id": "233201255265336",
+   "image": "images/233201255265336.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 39.903473,
+   "lon": -104.97792,
+   "country": "US",
+   "country_name": "United States",
+   "region": "North America",
+   "difficulty": "easy",
+   "model_guess": {
+    "lat": 39.820768536201506,
+    "lon": -104.64239373226785
+   },
+   "model_km": 30.078,
+   "model_score": 4900,
+   "palette": "flamingo",
+   "hills": {
+    "path": "hills/233201255265336.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/233201255265336.png",
+    "extent": [
+     -129.25,
+     -79.25,
+     31.4167,
+     52.25
+    ]
+   },
+   "heat": "heat/233201255265336.png",
+   "boxes": [
+    {
+     "x": 0.6215,
+     "y": 0.1754,
+     "w": 0.067,
+     "h": 0.3504,
+     "label": "pole",
+     "score": 0.379
+    }
+   ]
+  },
+  {
+   "id": "1157350064713592",
+   "image": "images/1157350064713592.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 6.677968,
+   "lon": -73.23914,
+   "country": "CO",
+   "country_name": "Colombia",
+   "region": "South America",
+   "difficulty": "hard",
+   "model_guess": {
+    "lat": 16.705565669374746,
+    "lon": -93.76796581843473
+   },
+   "model_km": 2494.667,
+   "model_score": 940,
+   "palette": "citrus",
+   "hills": {
+    "path": "hills/1157350064713592.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/1157350064713592.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -60.0,
+     90.0
+    ]
+   },
+   "heat": "heat/1157350064713592.png",
+   "boxes": [
+    {
+     "x": 0.6892,
+     "y": 0.1103,
+     "w": 0.0391,
+     "h": 0.0784,
+     "label": "pole",
+     "score": 0.478
+    },
+    {
+     "x": 0.674,
+     "y": 0.7172,
+     "w": 0.0424,
+     "h": 0.0323,
+     "label": "license_plate",
+     "score": 0.44
+    },
+    {
+     "x": 0.4799,
+     "y": 0.4854,
+     "w": 0.1888,
+     "h": 0.0362,
+     "label": "car_meta",
+     "score": 0.415
+    }
+   ]
+  },
+  {
+   "id": "523642402143944",
+   "image": "images/523642402143944.jpg",
+   "width": 512,
+   "height": 512,
+   "lat": 36.696693,
+   "lon": -2.7888434,
+   "country": "ES",
+   "country_name": "Spain",
+   "region": "Europe",
+   "difficulty": "medium",
+   "model_guess": {
+    "lat": 36.855399789113534,
+    "lon": -4.138421230690601
+   },
+   "model_km": 121.488,
+   "model_score": 4609,
+   "palette": "amber",
+   "hills": {
+    "path": "hills/523642402143944.png",
+    "extent": [
+     -180.0,
+     180.0,
+     -58.0,
+     92.0
+    ]
+   },
+   "zoom": {
+    "path": "zoom/523642402143944.png",
+    "extent": [
+     -67.75,
+     52.25,
+     13.5,
+     63.5
+    ]
+   },
+   "heat": "heat/523642402143944.png",
+   "boxes": [
+    {
+     "x": 0.3417,
+     "y": 0.2473,
+     "w": 0.0708,
+     "h": 0.5164,
+     "label": "pole",
+     "score": 0.397
+    }
+   ]
+  }
+ ]
+}

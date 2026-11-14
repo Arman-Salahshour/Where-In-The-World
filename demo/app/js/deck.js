@@ -1,56 +1,57 @@
-// Choosing the images of a game, like dealing from a shuffled deck of cards:
-//  - no image twice inside a game,
-//  - an image comes back only after every other image was shown (then the deck is reshuffled),
-//  - at least one hard image per game (if there is one),
-//  - if possible, every round has a different hill colour (palette).
+// Choosing the images of a game, like dealing from shuffled decks of cards:
+//  - every game has the same mix: 2 easy, 2 medium and 1 hard image (MIX below). The
+//    difficulty is how far off the model was, so a hard image is where a human can win;
+//  - no image twice inside a game;
+//  - one deck per difficulty: an image comes back only after every other image of its
+//    difficulty was shown, then that deck is reshuffled;
+//  - if possible, every round has a different hill colour (palette);
+//  - the order of the 5 rounds is random.
 
-export const ROUNDS_PER_GAME = 5;
+export const MIX = { easy: 2, medium: 2, hard: 1 };
+export const ROUNDS_PER_GAME = Object.values(MIX).reduce((a, b) => a + b, 0);
 
 export class Deck {
   constructor(images) {
     this.images = images;
-    this.queue = []; // images not shown yet in this pass through the pool
+    this.queues = {}; // difficulty -> images not shown yet in this pass
   }
 
   /** The images for one game; `first` (optional) is put in round 1. */
   deal(first = null) {
     const count = Math.min(ROUNDS_PER_GAME, this.images.length);
     const game = first ? [first] : [];
-    this.queue = this.queue.filter((e) => e !== first);
-
-    while (game.length < count) {
-      if (this.queue.length === 0) {
-        // the pool is used up: shuffle all images again (but not the ones of this game)
-        this.queue = shuffle(this.images.filter((e) => !game.includes(e)));
-      }
-      // take the next image with a hill colour not used yet in this game, else just the next
-      const used = new Set(game.map((e) => e.palette));
-      const i = Math.max(0, this.queue.findIndex((e) => !used.has(e.palette)));
-      game.push(this.queue.splice(i, 1)[0]);
+    const want = { ...MIX };
+    if (first && want[first.difficulty] > 0) want[first.difficulty] -= 1;
+    for (const level in this.queues) {
+      this.queues[level] = this.queues[level].filter((e) => e !== first);
     }
 
-    if (!game.some(isHard)) this.addHard(game, first);
-    // the hard image should not always be last; the image asked for (first) stays first
+    // the planned mix first; if a difficulty has too few images, any other fills the gap
+    for (const [level, n] of Object.entries(want)) {
+      for (let i = 0; i < n && game.length < count; i++) this.take(level, game);
+    }
+    for (const level of Object.keys(MIX)) {
+      while (game.length < count && this.take(level, game));
+    }
+
     return first ? [first, ...shuffle(game.slice(1))] : shuffle(game);
   }
 
-  // Swap one image of the game for a hard one, preferring one still waiting in the deck.
-  addHard(game, first) {
-    const hard =
-      this.queue.find(isHard) || this.images.find((e) => isHard(e) && !game.includes(e));
-    if (!hard) return; // no hard image in the pool at all
-    this.queue = this.queue.filter((e) => e !== hard);
-    // swap out an image with the same palette if there is one, so the colours stay different
-    let out = game.findIndex((e) => e !== first && e.palette === hard.palette);
-    if (out < 0) out = game.length - 1;
-    if (game[out] === first) return; // a one-image game asked for a given image: keep it
-    this.queue.push(game[out]); // it was not shown, so it stays in the deck
-    game[out] = hard;
+  /** Add one image of this difficulty to the game; false if there is none left to add. */
+  take(level, game) {
+    let queue = this.queues[level] || [];
+    if (queue.length === 0) {
+      // this difficulty is used up: shuffle its images again (not the ones of this game)
+      queue = shuffle(this.images.filter((e) => e.difficulty === level && !game.includes(e)));
+      this.queues[level] = queue;
+    }
+    if (queue.length === 0) return false;
+    // the next image with a hill colour not used yet in this game, else just the next one
+    const used = new Set(game.map((e) => e.palette));
+    const i = Math.max(0, queue.findIndex((e) => !used.has(e.palette)));
+    game.push(queue.splice(i, 1)[0]);
+    return true;
   }
-}
-
-function isHard(entry) {
-  return entry.difficulty === "hard";
 }
 
 /** A shuffled copy of a list (Fisher-Yates). */

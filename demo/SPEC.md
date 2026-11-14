@@ -1,4 +1,4 @@
-# Demo for the poster session: "Beat the Model"
+# Demo for the poster session: "Beat the Flow"
 
 A GeoGuessr-style game. The player sees a photo, pins a guess on a map within 30 s, and is compared
 with our flow matching model (the flagship, trained on 4M images). 5 rounds per game.
@@ -12,14 +12,15 @@ The look should be close to GeoGuessr (dark blue/purple background, big round bu
   into `demo/app/vendor/`. It must run offline: `python -m http.server 8000 -d demo/app`.
 - The map is offline: country borders from a bundled Natural Earth GeoJSON, no online tiles.
 - All model results are precomputed. The app only reads `demo/data/`. Nothing is computed live.
-- `demo/data/` is in `.gitignore` and is never committed.
+- The game files in `demo/data/` are committed so the team can play without rebuilding; the
+  cache (`_cache/`) and the check pictures (`preview/`) are not.
 - Work in milestones. After each one: tell me how to test it, wait for my OK, then commit.
 - If something is missing (weights, files, GPU, Arman's explain code), stop and ask me.
 
 ## Game
 
 - 5 rounds from a fixed pool (30 images). No repeats inside a game, and the pool is reshuffled
-  when it is used up. Try to have at least one hard image per game (see `difficulty` in the data).
+  when it is used up. Every game has 2 easy, 2 medium and 1 hard image (see `difficulty` in the data).
 - Round: photo fills the screen (zoom with the mouse wheel, drag to pan). Bottom-right: a small
   map that grows on hover and on click. Click sets one pin, moving it is allowed. Button "Guess"
   is active when a pin exists. A 30 s timer is at the top. At timeout the pin is submitted,
@@ -67,5 +68,5 @@ Find in the repo what is needed. Hints:
 3. GeoGuessr-style count-up animation and model comparison.
 4. Model's view: hills map, heatmap and DINO boxes with toggles.
 5. Full game: 5 rounds, end screen, play again.
-6. Polish: kiosk mode, idle reset, fullscreen, sounds off, a README in `demo/` for the poster
+6. Polish: kiosk mode, idle reset, fullscreen, small sounds (made in the browser) with a mute button, a README in `demo/` for the poster
    session (how to start, how to reset).

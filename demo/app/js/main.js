@@ -2,8 +2,11 @@
 // A round: look at the photo, pin a guess within 30 s, then see the map with the right place,
 // and your points and distance counting up next to the model's.
 //
+// Kiosk: "Play" switches to fullscreen (F toggles it), and after 90 s without any input the
+// game goes back to the start screen.
+//
 // URL options (for testing): ?id=<image id> puts that image in round 1, ?seconds=<n> sets
-// the timer.
+// the timer, ?idle=<n> the seconds until the reset.
 
 import { loadRounds } from "./data.js";
 import { createMap, fitWorld, makeLine, makePin, makeTruth } from "./pinmap.js";
@@ -12,9 +15,11 @@ import { animate, pause, stopCounting } from "./countup.js";
 import { hideModelView, setUpModelView, showModelView } from "./modelview.js";
 import { formatKm, geoscore, haversineKm, MAX_POINTS } from "./score.js";
 import { Deck } from "./deck.js";
+import * as sound from "./sound.js";
 
 const params = new URLSearchParams(location.search);
 const ROUND_SECONDS = Number(params.get("seconds")) || 30;
+const IDLE_SECONDS = Number(params.get("idle")) || 90;
 
 const panel = document.getElementById("guess-panel");
 const guessButton = document.getElementById("guess");
@@ -35,6 +40,7 @@ let game = []; // the images of this game, one per round
 let results = []; // per round: {entry, km, points} (km null without a pin)
 let deadline = 0; // when the round ends (performance.now() time)
 let ticking = false; // is the timer running?
+let lastSecond = 0; // the last whole second shown, for the tick sound
 
 let resultMap = null; // made the first time the result is shown (a hidden map has no size)
 let resultLayers = null;
@@ -46,7 +52,10 @@ async function start() {
   window.__map = map; // for the automatic browser test
   setUpPanel();
   map.on("click", (e) => placePin(e.latlng));
-  guessButton.addEventListener("click", submit);
+  guessButton.addEventListener("click", () => {
+    sound.guess();
+    submit();
+  });
   document.getElementById("next").addEventListener("click", nextRound);
   document.getElementById("mv-next").addEventListener("click", nextRound);
   document.getElementById("play").addEventListener("click", newGame);
@@ -56,12 +65,15 @@ async function start() {
   setUpModelView(rounds.palettes);
 
   deck = new Deck(rounds.images);
+  setUpKiosk();
+  sound.setUpSound();
   // the start screen is showing; the game begins with "Play"
 }
 
 // ---------------------------------------------------------------- the game
 
 function newGame() {
+  enterFullscreen(); // a click is needed for fullscreen, and "Play" is one
   const wanted = rounds.images.find((e) => e.id === params.get("id"));
   game = deck.deal(results.length === 0 ? wanted : null); // ?id only for the first game
   results = [];
@@ -106,6 +118,7 @@ function startRound(next) {
   setTimeout(() => fitWorld(map), 260);
 
   deadline = performance.now() + ROUND_SECONDS * 1000;
+  lastSecond = ROUND_SECONDS;
   ticking = true;
   requestAnimationFrame(tick);
 }
@@ -114,10 +127,16 @@ function startRound(next) {
 function tick(now) {
   if (!ticking) return;
   const left = Math.max(0, deadline - now) / 1000;
-  timerText.textContent = Math.ceil(left);
+  const second = Math.ceil(left);
+  timerText.textContent = second;
+  if (second !== lastSecond) {
+    lastSecond = second;
+    if (second >= 1 && second <= 5) sound.tick(second); // the last five seconds tick
+  }
   timerBar.style.transform = `scaleX(${left / ROUND_SECONDS})`;
   timerBox.classList.toggle("hurry", left <= 10);
   if (left <= 0) {
+    sound.timeUp();
     submit(); // time is up: the pin counts where it is (no pin = 0 points)
     return;
   }
@@ -131,6 +150,7 @@ function placePin(latlng) {
     grow(true);
     return;
   }
+  sound.click();
   if (pin) {
     pin.setLatLng(latlng);
   } else {
@@ -200,12 +220,15 @@ async function countUp(km, points) {
   if (points > entry.model_score) {
     verdict.textContent = "You beat the model!";
     verdict.classList.add("win");
+    sound.win();
   } else if (points < entry.model_score) {
     verdict.textContent = "The model wins";
     verdict.classList.add("lose");
+    sound.lose();
   } else {
     verdict.textContent = "A tie!";
     verdict.classList.add("tie");
+    sound.tie();
   }
   verdict.classList.add("show");
 }
@@ -214,6 +237,7 @@ async function countUp(km, points) {
 function countSide(side, km, points) {
   return animate(COUNT_MS, (f) => {
     setText(side.points, Math.round(f * points).toLocaleString("en-US"));
+    if (f < 1 && points > 0) sound.countTick((f * points) / MAX_POINTS);
     setBar(side.bar, f * points);
     document.getElementById(side.km).innerHTML = `<b>${formatKm(f * km)}</b> away`;
   });
@@ -313,12 +337,15 @@ function showEnd() {
   if (you > model) {
     verdict.textContent = "You beat the model!";
     verdict.classList.add("win");
+    sound.win();
   } else if (you < model) {
     verdict.textContent = "The model wins";
     verdict.classList.add("lose");
+    sound.lose();
   } else {
     verdict.textContent = "A tie!";
     verdict.classList.add("tie");
+    sound.tie();
   }
 
   // one table row per round: photo, place, your points and km, the model's points and km
@@ -337,4 +364,49 @@ function showEnd() {
   });
   document.getElementById("end-rows").innerHTML = rows.join("");
   document.getElementById("end").hidden = false;
+}
+
+// ---------------------------------------------------------------- kiosk
+
+let idleTimer = 0;
+
+function setUpKiosk() {
+  // any input restarts the idle countdown
+  for (const type of ["pointerdown", "pointermove", "wheel", "keydown"]) {
+    window.addEventListener(type, restartIdle, { passive: true });
+  }
+  restartIdle();
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "f" || e.key === "F") toggleFullscreen();
+  });
+  window.addEventListener("contextmenu", (e) => e.preventDefault()); // no right-click menu
+  document.getElementById("reset").addEventListener("click", goHome); // the faint corner button
+}
+
+function restartIdle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(goHome, IDLE_SECONDS * 1000);
+}
+
+/** Back to the start screen: stop the round and every animation, hide all other screens. */
+function goHome() {
+  ticking = false;
+  stopCounting();
+  resultBox.hidden = true;
+  hideModelView();
+  document.getElementById("end").hidden = true;
+  document.getElementById("start").hidden = false;
+  results = [];
+  game = [];
+}
+
+function enterFullscreen() {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen?.().catch(() => {}); // may be refused: fine
+  }
+}
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else enterFullscreen();
 }

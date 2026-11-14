@@ -1,4 +1,4 @@
-"""Precompute everything the "Beat the Model" game shows. The app only reads the output.
+"""Precompute everything the "Beat the Flow" game shows. The app only reads the output.
 
     .venv/bin/python demo/precompute/build_data.py --limit 2   # quick test with 2 images
     .venv/bin/python demo/precompute/build_data.py             # all images of the pool

@@ -16,5 +16,6 @@ logs/*
 datasets/
 
 
-# demo data, made by demo/precompute/build_data.py
-demo/data/
+# demo data, made by demo/precompute/build_data.py: the game files are committed, not the cache
+demo/data/_cache/
+demo/data/preview/
