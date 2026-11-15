@@ -9,7 +9,7 @@ The look should be close to GeoGuessr (dark blue/purple background, big round bu
 
 - Everything lives in `demo/`. Do not change anything outside `demo/` (except one line in `.gitignore`).
 - The app is static HTML/CSS/vanilla JS, no build step, no CDN. Libraries (e.g. Leaflet) are copied
-  into `demo/app/vendor/`. It must run offline: `python -m http.server 8000 -d demo/app`.
+  into `demo/app/vendor/`. It must run offline: `python -m http.server 8000 -d demo` (open http://localhost:8000, it redirects to `app/`).
 - The map is offline: country borders from a bundled Natural Earth GeoJSON, no online tiles.
 - All model results are precomputed. The app only reads `demo/data/`. Nothing is computed live.
 - The game files in `demo/data/` are committed so the team can play without rebuilding; the

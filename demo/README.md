@@ -6,23 +6,33 @@ the model's guesses as hills and what it looked at in the photo. Runs offline, n
 
 ## Play
 
-From the repository folder (`g07-p3`, not the folder above it):
+Works the same on Windows, macOS and Linux. You only need Python 3 (no packages) and Chrome.
+
+1. Open a terminal (Windows: PowerShell or cmd) **in the repository folder `g07-p3`**, the folder
+   that contains `demo/`. Not the folder above it, and not `demo/` itself.
+2. Start the server:
+
+   ```
+   python -m http.server 8000 -d demo
+   ```
+
+   (On Windows `py -m http.server 8000 -d demo` also works if `python` is not found.)
+3. Open **http://localhost:8000** in Chrome (it jumps to `/app/`) and press **Play** (it goes
+   fullscreen). Stop the server with Ctrl+C.
+
+Kiosk window without browser bars (quit with Alt+F4 on Windows, Cmd+Q on macOS):
 
 ```
-python -m http.server 8000 -d demo/app
-```
-
-Open **http://localhost:8000** in Chrome and press **Play** (it goes fullscreen).
-For a kiosk window without browser bars (macOS, quit with Cmd+Q):
-
-```
-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --kiosk --user-data-dir=/tmp/kiosk http://localhost:8000
+# Windows
+"C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk --user-data-dir=%TEMP%\kiosk http://localhost:8000/app/
+# macOS
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --kiosk --user-data-dir=/tmp/kiosk http://localhost:8000/app/
 ```
 
 - **Reset:** automatic after 90 s without input, or the faint **↺** in the bottom-left corner.
 - **F** toggles fullscreen. The speaker button (top right) mutes the sounds.
-- 404s or "Could not load rounds.json": the server was started in the wrong folder.
-- Testing: `?seconds=5` (short timer), `?idle=10` (fast reset).
+- 404s or "Could not load ../data/rounds.json": the server was started in the wrong folder (it must be `g07-p3`, with `-d demo`). Pull the latest version if you still have the old `demo/app/data` link.
+- Testing: `http://localhost:8000/app/?seconds=5` (short timer), `?idle=10` (fast reset).
 
 ## Rebuild the data (only if the model or the pool changes)
 
