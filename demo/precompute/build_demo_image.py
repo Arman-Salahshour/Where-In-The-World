@@ -1,7 +1,7 @@
 """Recompute Demo Mode's third round from the exact modified JPEG shown to players.
 
 Run from repository root after installing project dependencies and obtaining the
-trained flow checkpoint at output/location/flow_matching/model.pt:
+trained flow checkpoint at the configured cluster location:
 
     python demo/precompute/build_demo_image.py
 
@@ -21,6 +21,10 @@ from PIL import Image
 
 import build_data
 
+
+build_data.RUN = Path(
+    "/fp/projects01/ec674/jannikr/large/output/location/flow_matching"
+)
 
 IMAGE_ID = "metadata_infused_image"
 SOURCE_ID = "771599460194705"
