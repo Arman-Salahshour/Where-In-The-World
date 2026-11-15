@@ -3,19 +3,19 @@
   "image": "images/metadata_infused_image.jpg",
   "width": 512,
   "height": 512,
-  "lat": 5.6693926,
-  "lon": 36.64081,
-  "country": "ET",
-  "country_name": "Ethiopia",
-  "region": "Africa",
-  "difficulty": "medium",
+  "lat": 53.066982,
+  "lon": -121.51681,
+  "country": "CA",
+  "country_name": "Canada",
+  "region": "North America",
+  "difficulty": "hard",
   "model_guess": {
-    "lat": 9.639381288933757,
-    "lon": 38.05306731884042
+    "lat": 61.34597465877814,
+    "lon": 8.558612505427739
   },
-  "model_km": 468.065,
-  "model_score": 3654,
-  "palette": "orchid",
+  "model_km": 6553.766,
+  "model_score": 62,
+  "palette": "aurora",
   "hills": {
     "path": "hills/metadata_infused_image.png",
     "extent": [
@@ -28,22 +28,22 @@
   "zoom": {
     "path": "zoom/metadata_infused_image.png",
     "extent": [
-      11.1585,
-      64.7323,
-      -0.4693,
-      21.8532
+      -34.5,
+      61.5,
+      48.75,
+      88.75
     ]
   },
   "heat": "heat/metadata_infused_image.png",
   "boxes": [
     {
-      "x": 0.5232,
-      "y": 0.592,
-      "w": 0.1931,
-      "h": 0.0497,
-      "label": "car_meta",
-      "score": 0.401
+      "x": 0.0265,
+      "y": 0.8026,
+      "w": 0.1015,
+      "h": 0.1504,
+      "label": "bollard",
+      "score": 0.362
     }
   ],
-  "source_sha256": "0eeb32e797811851868569ae6a8356e24e2dcd02109ffd0e72c002ee1514daed"
+  "source_sha256": "e09ed4cd6e5aa545d20d23f11bd516aabad90bf172d96d6191d816a39d42beec"
 }
