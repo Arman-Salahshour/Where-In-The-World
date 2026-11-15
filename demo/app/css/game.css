@@ -610,3 +610,84 @@ html, body {
 .reset-btn:hover { opacity: 0.6; }
 /* in the model's view the speaker button would cover the switches: hide it there */
 .model-view:not([hidden]) ~ .sound-btn { display: none; }
+
+/* Responsive game views: respect narrow and short laptop viewports. */
+.result-map { min-height: 0; }
+.result-map-key {
+  position: absolute;
+  top: 0.8rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem 1rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.4rem 0.8rem;
+  border-radius: 1rem;
+  background: rgba(15, 20, 53, 0.88);
+  font-size: 0.75rem;
+  z-index: 500;
+  pointer-events: none;
+}
+.result-map-key span { display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
+.result-map-key .dot { flex-shrink: 0; }
+
+.model-view {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.53fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.mv-head { min-width: 0; flex-wrap: wrap; }
+.mv-head h2 { white-space: normal; line-height: 1.2; }
+.mv-photo-panel { width: auto; }
+.mv-photo {
+  width: min(100%, calc(100dvh - 13rem));
+  max-width: 100%;
+  align-self: center;
+  flex: 0 1 auto;
+}
+.mv-text { overflow-wrap: anywhere; }
+.mv-buttons { flex-wrap: wrap; }
+
+@media (max-width: 1150px), (max-height: 760px) {
+  :root { font-size: clamp(13px, 1.1vw, 17px); }
+  .model-view { gap: 0.75rem 1rem; padding: 0.85rem 1rem 1rem; }
+  .mv-panel { gap: 0.5rem; }
+  .mv-head { gap: 0.5rem; }
+  .mv-head h2 { font-size: 1.05rem; }
+  .switch button { padding: 0.4rem 0.65rem; font-size: 0.8rem; }
+  .mv-photo { width: min(100%, calc(100dvh - 11rem)); }
+  .legend { font-size: 0.78rem; gap: 0.4rem 0.7rem; }
+  .mv-text { font-size: 0.85rem; }
+  .mv-buttons .btn { padding: 0.7rem 1.7rem; }
+  .result-card { padding: 0.8rem 1rem 1rem; gap: 0.4rem; }
+  .duel { gap: 1rem; }
+  .verdict { width: 12rem; padding: 0.6rem; }
+  .buttons .btn { padding: 0.65rem 1.4rem; }
+}
+
+@media (max-width: 760px) {
+  html, body { touch-action: auto; }
+  .model-view {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(180px, 1fr) auto auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+  }
+  .mv-photo-panel { align-items: center; }
+  .mv-photo-panel .mv-head, .mv-text { width: 100%; }
+  .mv-photo { width: min(100%, 42dvh, 420px); }
+  .mv-map { min-height: 180px; }
+  .duel { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0.5rem; }
+  .verdict { width: 7rem; font-size: 0.85rem; }
+  .buttons { flex-wrap: wrap; justify-content: center; }
+}
+
+@media (max-height: 590px) {
+  .mv-photo { width: min(100%, calc(100dvh - 9rem)); }
+  .mv-buttons .btn { padding: 0.55rem 1.3rem; }
+  .result-card { padding: 0.45rem 1rem 0.65rem; }
+  .side-points { font-size: 2rem; }
+  .buttons { margin-top: 0; }
+}
