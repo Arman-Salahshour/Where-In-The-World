@@ -4,7 +4,7 @@
 //  right: the photo as the model saw it, with the attribution heatmap (Shapley: which parts
 //         pushed the model towards its guess) and the clue boxes found by Grounding DINO.
 
-import { createMap, fitWorld, makePin, makeTruth } from "./pinmap.js";
+import { createMap, fitWorld, makeModelMark, makePin, makeTruth } from "./pinmap.js";
 
 const L = window.L;
 
@@ -91,15 +91,10 @@ function drawMap() {
   L.imageOverlay(picture.path, bounds, { pane: "hills", interactive: false, opacity: 0.8 }).addTo(layers);
   document.getElementById("mv-map").classList.toggle("world", hills === "world");
   makeTruth([entry.lat, entry.lon]).addTo(layers);
-  modelMark([entry.model_guess.lat, entry.model_guess.lon]).addTo(layers);
+  makeModelMark([entry.model_guess.lat, entry.model_guess.lon]).addTo(layers);
   if (guess) makePin([guess.lat, guess.lon], false).addTo(layers);
 
   if (hills === "zoom") map.fitBounds(bounds, { animate: false });
-}
-
-function modelMark(latlng) {
-  const icon = L.divIcon({ className: "", html: '<div class="model-mark"></div>', iconSize: [0, 0] });
-  return L.marker(latlng, { icon, interactive: false, keyboard: false });
 }
 
 // The boxes are relative (0..1) to the square photo, so they are placed in percent.

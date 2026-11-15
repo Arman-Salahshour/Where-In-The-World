@@ -72,8 +72,8 @@ export function makeTruth(latlng) {
  * A dashed line from a to b ({lat, lon}). The map is flat, so a line that would be shorter
  * across the date line (lon 180) is drawn as two pieces, one leaving each side of the map.
  */
-export function makeLine(a, b) {
-  const style = { color: "#ffffff", weight: 3, dashArray: "8 8", opacity: 0.9, interactive: false };
+export function makeLine(a, b, options = {}) {
+  const style = { color: "#ffffff", weight: 3, dashArray: "8 8", opacity: 0.9, interactive: false, ...options };
   let lonB = b.lon;
   if (lonB - a.lon > 180) lonB -= 360;
   if (lonB - a.lon < -180) lonB += 360;
@@ -89,4 +89,10 @@ export function makeLine(a, b) {
     ],
     style,
   );
+}
+
+/** The model's top guess: a teal dot with a white border. */
+export function makeModelMark(latlng) {
+  const icon = L.divIcon({ className: "", html: '<div class="model-mark"></div>', iconSize: [0, 0] });
+  return L.marker(latlng, { icon, interactive: false, keyboard: false });
 }

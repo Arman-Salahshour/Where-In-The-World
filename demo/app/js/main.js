@@ -9,7 +9,7 @@
 // the timer, ?idle=<n> the seconds until the reset.
 
 import { loadRounds } from "./data.js";
-import { createMap, fitWorld, makeLine, makePin, makeTruth } from "./pinmap.js";
+import { createMap, fitWorld, makeLine, makeModelMark, makePin, makeTruth } from "./pinmap.js";
 import { PhotoViewer } from "./photo.js";
 import { animate, pause, stopCounting } from "./countup.js";
 import { hideModelView, setUpModelView, showModelView } from "./modelview.js";
@@ -189,7 +189,7 @@ function showResult(truth, guess, km, points) {
     ? `The photo was taken in <b>${place}</b>.`
     : `Time is up, and there was no pin. The photo was taken in <b>${place}</b>.`;
   resultBox.hidden = false;
-  drawResultMap(truth, guess); // after unhiding, so the map knows its size
+  drawResultMap(truth, guess, entry.model_guess); // after unhiding, so the map knows its size
   countUp(km, points);
 }
 
@@ -251,7 +251,7 @@ function setBar(id, points) {
   document.getElementById(id).style.width = `${(100 * points) / MAX_POINTS}%`;
 }
 
-async function drawResultMap(truth, guess) {
+async function drawResultMap(truth, guess, modelGuess) {
   if (!resultMap) {
     resultMap = await createMap("result-map");
     resultLayers = L.layerGroup().addTo(resultMap);
@@ -259,17 +259,31 @@ async function drawResultMap(truth, guess) {
   }
   fitWorld(resultMap);
   resultLayers.clearLayers();
-  makeTruth([truth.lat, truth.lon]).addTo(resultLayers);
-  if (!guess) {
-    resultMap.setView([truth.lat, truth.lon], resultMap.getMinZoom() + 1.5, { animate: false });
-    return;
+
+  // Distinct dashed connections show both distances to the ground truth.
+  if (guess) {
+    makeLine(guess, truth).addTo(resultLayers);
+    makePin([guess.lat, guess.lon], false).addTo(resultLayers);
   }
-  makeLine(guess, truth).addTo(resultLayers);
-  makePin([guess.lat, guess.lon], false).addTo(resultLayers);
-  if (Math.abs(guess.lon - truth.lon) > 180) return; // the line crosses the date line: whole world
-  // show both places, but do not zoom in further than about one country
-  const both = L.latLngBounds([guess.lat, guess.lon], [truth.lat, truth.lon]);
-  resultMap.fitBounds(both.pad(0.4), {
+  if (modelGuess) {
+    makeLine(modelGuess, truth, {
+      color: "#4fd1c5",
+      dashArray: "5 7",
+      weight: 3,
+    }).addTo(resultLayers);
+    makeModelMark([modelGuess.lat, modelGuess.lon]).addTo(resultLayers);
+  }
+  makeTruth([truth.lat, truth.lon]).addTo(resultLayers);
+
+  const locations = [truth, guess, modelGuess].filter(Boolean);
+  const crossesDateLine = locations.some((location) =>
+    Math.abs(location.lon - truth.lon) > 180
+  );
+  if (crossesDateLine) return; // show the whole world for wrapped lines
+
+  // Frame both predictions and the answer, including when no user pin was placed.
+  const bounds = L.latLngBounds(locations.map((location) => [location.lat, location.lon]));
+  resultMap.fitBounds(bounds.pad(0.4), {
     maxZoom: resultMap.getMinZoom() + 3,
     animate: false,
   });
