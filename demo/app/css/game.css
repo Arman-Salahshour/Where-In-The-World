@@ -691,3 +691,32 @@ html, body {
   .side-points { font-size: 2rem; }
   .buttons { margin-top: 0; }
 }
+
+/* Game mode selection on the start screen. */
+.mode-choice {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+}
+.mode-button {
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 2rem;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  padding: 0.65rem 1.3rem;
+  cursor: pointer;
+}
+.mode-button.on {
+  background: #fff;
+  color: #1b214a;
+}
+@media (max-height: 650px) {
+  .start { gap: 0.6rem; padding: 1rem; }
+  .start .title { font-size: clamp(2.5rem, 10vh, 5.5rem); }
+  .start .tagline { font-size: 1.1rem; }
+  .start .rules { margin-bottom: 0.4rem; }
+  .start .btn-play { padding: 0.8rem 3rem; }
+}

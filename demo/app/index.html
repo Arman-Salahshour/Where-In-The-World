@@ -13,7 +13,11 @@
   <section id="start" class="start">
     <h1 class="title">Beat the <span>Flow</span></h1>
     <p class="tagline">Can you tell where the photo was taken better than our model?</p>
-    <p class="rules">5 photos &middot; 30 seconds each &middot; up to 5,000 points per photo</p>
+    <div class="mode-choice" role="group" aria-label="Game mode">
+      <button type="button" class="mode-button on" data-mode="regular" aria-pressed="true">Regular Mode</button>
+      <button type="button" class="mode-button" data-mode="demo" aria-pressed="false">Demo Mode</button>
+    </div>
+    <p id="rules" class="rules">5 photos &middot; 30 seconds each &middot; up to 5,000 points per photo</p>
     <button id="play" class="btn btn-guess btn-play">Play</button>
   </section>
 

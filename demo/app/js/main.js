@@ -8,7 +8,7 @@
 // URL options (for testing): ?id=<image id> puts that image in round 1, ?seconds=<n> sets
 // the timer, ?idle=<n> the seconds until the reset.
 
-import { loadRounds } from "./data.js";
+import { loadDemoRound, loadRounds } from "./data.js";
 import { createMap, fitWorld, makeLine, makeModelMark, makePin, makeTruth } from "./pinmap.js";
 import { PhotoViewer } from "./photo.js";
 import { animate, pause, stopCounting } from "./countup.js";
@@ -27,6 +27,9 @@ const timerBox = document.getElementById("timer");
 const timerText = document.getElementById("timer-text");
 const timerBar = document.getElementById("timer-bar");
 const resultBox = document.getElementById("result");
+const demoIds = ["489528185623429", "1157350064713592"];
+let mode = "regular";
+let demoRound = null;
 
 let rounds = null; // rounds.json
 let entry = null; // the image of this round
@@ -59,6 +62,17 @@ async function start() {
   document.getElementById("next").addEventListener("click", nextRound);
   document.getElementById("mv-next").addEventListener("click", nextRound);
   document.getElementById("play").addEventListener("click", newGame);
+  for (const button of document.querySelectorAll("[data-mode]")) {
+    button.addEventListener("click", () => {
+      mode = button.dataset.mode;
+      document.querySelectorAll("[data-mode]").forEach((choice) => {
+        choice.classList.toggle("on", choice === button);
+        choice.setAttribute("aria-pressed", String(choice === button));
+      });
+      document.getElementById("rules").textContent =
+        `${mode === "demo" ? 3 : 5} photos · 30 seconds each · up to 5,000 points per photo`;
+    });
+  }
   document.getElementById("again").addEventListener("click", newGame);
   document.getElementById("show-model").addEventListener("click", () => showModelView(entry, lastGuess));
   document.getElementById("mv-back").addEventListener("click", hideModelView);
@@ -72,10 +86,35 @@ async function start() {
 
 // ---------------------------------------------------------------- the game
 
-function newGame() {
+async function newGame() {
+  const play = document.getElementById("play");
+  const again = document.getElementById("again");
+  play.disabled = true;
+  again.disabled = true;
+  try {
+    if (mode === "demo" && !demoRound) demoRound = await loadDemoRound();
+  } catch (error) {
+    const box = document.getElementById("error");
+    box.textContent = error.message;
+    box.hidden = false;
+    play.disabled = false;
+    again.disabled = false;
+    return;
+  }
+  play.disabled = false;
+  again.disabled = false;
+  document.getElementById("error").hidden = true;
   enterFullscreen(); // a click is needed for fullscreen, and "Play" is one
   const wanted = rounds.images.find((e) => e.id === params.get("id"));
-  game = deck.deal(results.length === 0 ? wanted : null); // ?id only for the first game
+  if (mode === "demo") {
+    game = [...demoIds.map((id) => {
+      const image = rounds.images.find((item) => item.id === id);
+      if (!image) throw new Error(`Demo image ${id} is missing from rounds.json`);
+      return image;
+    }), demoRound];
+  } else {
+    game = deck.deal(results.length === 0 ? wanted : null); // ?id only for the first game
+  }
   results = [];
   document.getElementById("start").hidden = true;
   document.getElementById("end").hidden = true;
