@@ -1,0 +1,49 @@
+{
+  "id": "metadata_infused_image",
+  "image": "images/metadata_infused_image.jpg",
+  "width": 512,
+  "height": 512,
+  "lat": 5.6693926,
+  "lon": 36.64081,
+  "country": "ET",
+  "country_name": "Ethiopia",
+  "region": "Africa",
+  "difficulty": "medium",
+  "model_guess": {
+    "lat": 9.639381288933757,
+    "lon": 38.05306731884042
+  },
+  "model_km": 468.065,
+  "model_score": 3654,
+  "palette": "orchid",
+  "hills": {
+    "path": "hills/metadata_infused_image.png",
+    "extent": [
+      -180.0,
+      180.0,
+      -58.0,
+      92.0
+    ]
+  },
+  "zoom": {
+    "path": "zoom/metadata_infused_image.png",
+    "extent": [
+      11.1585,
+      64.7323,
+      -0.4693,
+      21.8532
+    ]
+  },
+  "heat": "heat/metadata_infused_image.png",
+  "boxes": [
+    {
+      "x": 0.5232,
+      "y": 0.592,
+      "w": 0.1931,
+      "h": 0.0497,
+      "label": "car_meta",
+      "score": 0.401
+    }
+  ],
+  "source_sha256": "0eeb32e797811851868569ae6a8356e24e2dcd02109ffd0e72c002ee1514daed"
+}
