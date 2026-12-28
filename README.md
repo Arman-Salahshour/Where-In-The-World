@@ -1,215 +1,75 @@
-# g07-p3: Where in the World?
+# Where in the World?
 
-IN5310 final project, group 07. Probabilistic and explainable visual geolocation on OpenStreetView-5M.
+Given a street-view photo, where on Earth was it taken? Many photos fit several places, so our model returns a probability density over the globe instead of one point. It is a Riemannian flow matching model on the sphere, trained on 4 million images from [OpenStreetView-5M](https://huggingface.co/datasets/osv5m/osv5m).
 
-## Run
+My part was finding out what the model looks at. A flow has no class score for the usual attribution methods to explain, so I made its log density differentiable back to the pixels, explained that, and tested whether the resulting heatmaps can be trusted.
 
-```bash
-make          # sets up .venv; lint and tests
-make test     # tests only
-make lint     # ruff check and format check
-make format   # auto-fix with ruff
-make docker   # the same inside the pytorch/pytorch image
-make clean    # remove .venv and everything generated in output/
-make explain  # B: saliency, deletion/insertion curves and DINO cue boxes (GPU recommended)
-make faithfulness sanity cues  # B on the explainability subset (GPU, see Explainability)
-```
+![Shapley maps on four photos, with the error of each guess](assets/shapley_maps.jpg)
+*Shapley maps for the model's guess (red supports it). The last two panels are the same photo: one added line of Swedish text moves the guess from the western United States to Norway.*
 
-No prompts, no manual setup. `input/` and `output/` are filled by `make` and are not committed.
+## Results
 
-## Layout
+**The model.** Best GeoScore of the five models we trained (3422 of 5000), with a median error of 286 km on 20,000 test images. A von Mises-Fisher mixture has a similar median (281 km) and better likelihood, but more large misses.
 
-| Path                | What                                                                     |
-| ------------------- | ------------------------------------------------------------------------ |
-| `src/`              | all source code                                                          |
-| `src/interfaces.py` | the contract between components: embeddings, predictions, boxes, results |
-| `tests/`            | unit tests, run by `make test` and in CI                                 |
-| `input/`            | data, downloaded by the Makefile                                         |
-| `output/`           | everything the code generates, uploaded as a CI artifact                 |
-| `notebooks/`        | EDA and step-by-step versions of the pipeline (`ruff` checks them too)   |
-| `milestones/`       | one short README per milestone                                           |
-| `report` branch     | LaTeX source of the report                                               |
+**Which heatmaps can be trusted.** I compared four methods on 900 test images, half guessed correctly and half wrongly.
 
-## Components
+| Method | Deletion ↓ | Insertion ↑ | Same map for a different location? ↓ |
+| --- | --- | --- | --- |
+| Gradient | -0.08 | -0.43 | 0.83 |
+| SmoothGrad | -1.21 | +0.88 | 0.81 |
+| Integrated Gradients | -1.23 | +1.08 | 0.09 |
+| **Shapley values** | **-3.69** | **+3.05** | **0.04** |
 
-- A: probabilistic location prediction (flow matching on the sphere)
-- B: explainability of predictions (`src/g07/explain/`, notebooks 04-10)
-- C: robustness to textual cues
+*Deletion and insertion: area under the log-density curve, in nats, relative to removing or restoring patches in random order. Last column: rank correlation between the maps for two locations at least 2,000 km apart (431 images).*
 
-All three read the same stored embeddings and write the same result format, see `src/interfaces.py`.
+- Plain gradients rank patches no better than chance, and they draw nearly the same map whichever location they are asked to explain.
+- The model relies most on vegetation. Blacking it out costs 2.56 nats more than the same mask at a random position. Traffic signs (+0.04) and license plates (-0.19) do not differ from a random region.
+- Pasted text can override the scene. A line of Swedish metadata moves 64% of guesses to Scandinavia, against 5% for a blank banner (Wout's experiment, 16,000 images).
 
-## Data and embeddings
+![Deletion and insertion curves, and map similarity against distance](assets/map_tests.png)
 
-The embeddings of all OSV-5M images are made once on Fox, in two steps. After that every component only loads them.
+Method, confidence intervals and failure cases are in [my report](docs/report.pdf).
 
-```bash
-# 1. Embed: one task per image shard (98 train + 5 test, ~50k images each), ~10 min on one GPU each
-sbatch --array=0-102%10 scripts/data/embed_shards.sbatch
-# 2. Splits: once all 103 shards exist (CPU job, reads train.csv, downloads the test zips)
-python scripts/data/make_splits.py
-```
+## How it works
 
-On Fox: `module load Python/3.11.5-GCCcore-13.2.0`, and set `INPUT_DIR` and `OUTPUT_DIR`
-(`/fp/projects01/ec674/jannikr/large/{input,output}`). `make` does not build the data, it only checks
-that `output/embeddings/splits.parquet` exists.
+1. **Encode.** A frozen GeoCLIP image encoder (ViT-L/14) turns each photo into a 512-d embedding.
+2. **Predict.** A velocity network (81M parameters) carries random points on the sphere to plausible locations. The guess is the medoid of the samples.
+3. **Score.** Integrating the divergence of the velocity field gives the exact log density at any location, up to ODE step error.
+4. **Explain.** Gradient, SmoothGrad, Integrated Gradients and Shapley values attribute that log density to image regions.
+5. **Check.** Deletion and insertion tests, two sanity checks, and an experiment that removes eleven cue types found with Grounding DINO and SegFormer.
 
-**How it works**
+Stack: PyTorch, Hugging Face Transformers, scikit-learn, Slurm.
 
-- `embed_shards.py` downloads one image zip, embeds every image with the frozen GeoCLIP encoder
-  (512-d, float16) and deletes the zip again, so storage stays small. Result:
-  `output/embeddings/shards/<split>_<NN>.npz` with `ids` and `embeddings`. Finished shards are skipped.
-- `make_splits.py` decides the splits afterwards, from the metadata only, and writes
-  `output/embeddings/splits.parquet` (`id`, `split`, `rank`, `latitude`, `longitude`, `country`,
-  `sequence`, and `image_path` for test images):
-  - **test**: the official OSV-5M test set (210,122 images).
-  - **val**: 20,000 random images of the train pool, each from a different Mapillary
-  - **train**: the rest of the train pool, without the other images of the val sequences and everything closer than 1 km to a val image (about 427k removed in total). 4,447,130 images.
-  - `rank` is a seeded shuffle inside each split. `rank < N` is the first N images, and a smaller
-    train set is always contained in a larger one (`C.TRAIN_SIZES`, data scaling study).
-- Only test images are kept as images, as `input/osv5m/images/test/NN.zip` (`image_path` is
-  `images/test/NN.zip::member`, read without extracting). Train and val exist as embeddings only.
-- Fair comparison: all models are scored on the same first `C.N_EVAL` (2,000) val and test images.
+## My contribution
 
-```python
-import g07.constants as C
-from g07.data.embeddings import load_embedding_set
-from g07.data.encoder import load_geo_encoder
-from g07.data.osv5m import load_splits, make_loader, read_image
+This was a three-person project at the University of Oslo. I did the explainability work and the data exploration:
 
-# the first N images of each split (None = all); only these rows are read into memory
-data = load_embedding_set(100_000, n_val=C.N_EVAL, n_test=C.N_EVAL)
-# ids, embeddings, lat, lon, country
-train = data.select("train")
-# extra labels: sequence, rank, ...
-meta = load_splits().set_index("id").loc[train.ids]
-# test images only: (images (B, 3, 224, 224) in [0, 1], ids)
-loader = make_loader(load_splits(), "test")
-# one test image as a PIL image
-image = read_image(load_splits().query("split == 'test'").image_path.iloc[0])
-# frozen; CLIP normalization is inside
-encoder = load_geo_encoder()
-```
+- **Differentiable density** ([`flow.py`](src/g07/explain/flow.py)): rewrote the flow's log density so gradients reach the pixels, and checked it against the original code and finite differences.
+- **Attribution and evaluation** ([`src/g07/explain`](src/g07/explain)): the four methods, the deletion and insertion tests, the sanity checks, and the cue detection and removal experiments, with their [tests](tests/explain) and notebooks.
+- **Cluster runs**: the Slurm job chain behind the explainability results (about 43 GPU hours for the maps and curves).
+- **Data exploration and embeddings** ([notebooks](notebooks)): the EDA and embeddings notebooks. The EDA showed that 79% of test images share a capture sequence with another image, which is why validation holds out whole sequences.
 
-`load_embedding_set` raises an error if a requested embedding is missing, so a broken split never
-passes silently.
+Jannik Rombach built the location models and the final data pipeline. Wout Sinnaeve did the text detection and text-robustness experiments.
 
-Images are never normalized outside `GeoEncoder`, so attribution works on plain pixels:
-`x.requires_grad_(True)`, then `encoder(x)` and backprop to `x`.
+## Quick start
 
-## Explainability
-
-Here, we try to answer three things for a prediction: where in the image the model looks (saliency
-heatmap), whether we can trust that heatmap (deletion/insertion curves vs. a random ordering),
-and what is actually in the image (signs, poles, vegetation... boxes from Grounding DINO).
-
-The model we explain is the frozen GeoCLIP encoder + the head of the countries predictor; So first we need the head
-through using (`make baselines`). Everything is in `src/g07/explain/`:
-
-- `model.py`: the model wrapper; `attribution.py`: grad, SmoothGrad, Integrated Gradients, Shapley
-- `faithfulness.py`: deletion/insertion and the A5 evaluation; `sanity.py`: A6 checks
-- `cues.py`: Grounding DINO cue boxes (J1 box format) and SegFormer stuff labels;
-  `cue_analysis.py`: A7 cue shares and cue deletion; `annotate.py`: A8 human cues
-- `subset.py`: the fixed explainability subset (A3); `plots.py`, `pipeline.py`: B1 figures and `run_pipeline`
-
-`import g07.explain as E` gives all the functions.
-
-`notebooks/04_explain.ipynb` builds the same thing step by step, with the reasoning behind each
-step. Read that if you want to know why something is done the way it is.
-
-### Running it
+Play against the model in the browser. This needs only Python 3, no GPU and no packages:
 
 ```bash
-# 5 seeded test images, GPU recommended
-make explain
-# more images
-make explain N_EXPLAIN=50
-# other options: --help
-python scripts/run_explain.py --method grad_x_input --no-dino
+git clone https://github.com/Arman-Salahshour/Where-In-The-World.git
+cd Where-In-The-World
+python -m http.server 8000 -d demo   # then open http://localhost:8000
 ```
 
-It needs the splits (see Data and embeddings) and builds the head first if it is missing. The first run downloads
-Grounding DINO (~700 MB), so set `HF_HOME` somewhere with space on your work space.
-
-Output in `output/explain/`:
-
-- `figures/<id>.png`: heatmap + deletion and insertion curves for each image
-- `figures/<id>_cues.png`: the DINO boxes on the original image
-- `auc.csv`: one row per image, AUCs for the heatmap and for the random ordering
-- `results.json`: mean AUCs as J1 result rows, `boxes.json`: the cue boxes (J1)
-
-How to read the AUCs: deletion should be **lower** than random, insertion **higher**. If not,
-the heatmap is not telling us much about the model.
-
-### On the explainability subset (A3-A8)
-
-A fixed, seeded subset of 900 test images (half correct, half wrong), every method on every
-image. GPU jobs on Fox: activate the venv, then `sbatch scripts/explain_job.sh <script> [options]`.
+Run the pipeline on a small subset (Python 3.10+). It creates a virtual environment and downloads precomputed embeddings:
 
 ```bash
-# A3: the subset; rerun whenever the head is retrained
-make explain-ids
-# A5: maps of grad, SmoothGrad, IG, Shapley + deletion/insertion (dry run first: --n-images 64)
-python scripts/run_faithfulness.py
-# A6: mean-map and class sanity checks, on the A5 maps
-python scripts/run_sanity.py
-# A7: DINO boxes + stuff segmentation, cue shares and cue deletion
-python scripts/run_cues.py
+make          # location models, text analysis and explainability, small settings
+make check    # lint and tests
 ```
 
-Results go to `output/explain/{faithfulness,sanity,cues}/`. Notebooks 07-09 read them,
-notebook 10 is the A8 annotation (100 images) and the agreement with the maps.
+`make` checks that the pipeline works; its numbers will not match the tables above. Those come from the full runs on a Slurm cluster, which need the trained checkpoint (not included). The explainability chain is [`scripts/run_flow_final.sh`](scripts/run_flow_final.sh).
 
-### The flow model (A)
+## References
 
-The same pipeline explains the flow (`src/g07/explain/flow.py`): the target is the predicted
-location and the score is log p(location | image), the flow's density computed with a
-differentiable ODE. A prediction counts as correct within 750 km. Add `--model flow` to every
-script above; results go to `output/explain_flow/`. The model is the flow trained on all train
-images (`notebooks/location/flow_matching_full.ipynb`, saved in `g07_shared/flow_matching_full/`).
-Every notebook 04-10 has a "Flow model (A)" part at the end.
-
-### Using it from Python
-
-```python
-from g07.data.osv5m import load_splits, make_loader
-from g07.explain import deletion_insertion, load_classifier, random_baseline, saliency
-
-# frozen GeoCLIP + country head, eval mode
-model = load_classifier()
-# small batches, the backward pass through ViT-L needs a lot of memory
-images, ids = next(iter(make_loader(load_splits(), "test", batch_size=8)))
-
-# heatmaps (8, 224, 224) with raw values, targets = predicted class per image
-heatmaps, targets = saliency(model, images, method="grad")
-
-res = deletion_insertion(model, images[0], heatmaps[0], targets[0])
-rand = random_baseline(model, images[0], targets[0])
-print(res["auc_del"], rand["auc_del"], res["auc_ins"], rand["auc_ins"])
-```
-
-Cue boxes for one image:
-
-```python
-   from g07.data.osv5m import load_splits, read_image
-   from g07.explain.cues import detect_cues, load_dino
-
-   processor, dino = load_dino()
-   meta = load_splits().set_index("id")
-   img = read_image(meta.loc[ids[0], "image_path"]).convert("RGB")
-   boxes = detect_cues(img, ids[0], processor, dino)  # J1 ImageBoxes
-```
-
-### Things to know
-
-- `saliency` takes the gradient of the **logit**, not the probability. By default it explains
-  the predicted class; pass `targets=` to ask about another country.
-- Heatmaps come back raw. Only `plot_gradients` normalizes them (99th percentile).
-- Deletion/insertion removes whole 14×14 patches (the ViT tokens), 8 per step. Removed patches
-  become black, insertion starts from a blurred copy of the image.
-- DINO runs on the **original** image, not the 224 crop, so boxes are in original pixels like
-  the OCR boxes from C. To use them on the heatmap you have to map them to the crop first.
-- A detection is only kept if DINO's phrase contains a whole prompt phrase. "road marking"
-  often comes back as just "road" (and boxes the whole road), so those are dropped. Prompt
-  and label mapping are at the top of `cues.py` if you want to change them.
-- `tests/explain/test_explain.py` runs the whole pipeline on 5 images with a fake model, so you can
-  change things without a GPU and still check that nothing broke.
+Dufour et al., [Around the World in 80 Timesteps](https://arxiv.org/abs/2412.06781), CVPR 2025 (the approach we follow). Vivanco Cepeda et al., [GeoCLIP](https://arxiv.org/abs/2309.16020), NeurIPS 2023. Astruc et al., OpenStreetView-5M, CVPR 2024.
