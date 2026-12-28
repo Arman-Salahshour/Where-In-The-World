@@ -73,3 +73,4 @@ make check    # lint and tests
 ## References
 
 Dufour et al., [Around the World in 80 Timesteps](https://arxiv.org/abs/2412.06781), CVPR 2025 (the approach we follow). Vivanco Cepeda et al., [GeoCLIP](https://arxiv.org/abs/2309.16020), NeurIPS 2023. Astruc et al., OpenStreetView-5M, CVPR 2024.
+
